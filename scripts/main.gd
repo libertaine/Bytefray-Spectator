@@ -2,6 +2,13 @@ extends Control
 ## Bytefray Spectator main screen: loads a verified fixture and plays it back
 ## in the broadcast or Agent A perspective.
 ##
+## VIS-R0 Arena Broadcast presentation wraps the verified models in a televised
+## broadcast stage (scoreboard, luminous arena ring, core fortress armor strips,
+## squad roster, progressive telemetry scrubber, clickable turning-point chips,
+## victory ceremony with slow-mo replay, and subtle tension audio) while
+## preserving a 1-key Technical Inspector mode (`I`) and strict Broadcast vs.
+## Agent A information isolation.
+##
 ## Perspectives are separate models built from separate files. Switching maps
 ## the position on tick boundaries only (never a global decision index), so the
 ## agent perspective cannot be positioned by hidden opponent activity. The agent
@@ -36,6 +43,10 @@ extends Control
 const FixtureLoader := preload("res://scripts/fixture_loader.gd")
 const BroadcastModel := preload("res://scripts/broadcast_model.gd")
 const BroadcastEffects := preload("res://scripts/broadcast_effects.gd")
+const BroadcastTelemetry := preload("res://scripts/broadcast_telemetry.gd")
+const BroadcastHud := preload("res://scripts/broadcast_hud.gd")
+const StoryTimeline := preload("res://scripts/story_timeline.gd")
+const AmbientAudio := preload("res://scripts/ambient_audio.gd")
 const AgentModel := preload("res://scripts/agent_model.gd")
 const RingView := preload("res://scripts/ring_view.gd")
 const LegendView := preload("res://scripts/legend_view.gd")
@@ -52,6 +63,7 @@ const SPEEDS := [1.0, 2.0, 5.0, 10.0, 20.0, 60.0, 200.0]  # ticks per second
 const DEFAULT_SPEED := 2  # index of 5 ticks/s
 const SHORT_MATCH_MAX_TICKS := 60
 const SHORT_MATCH_SPEED := 1  # index of 2 ticks/s for short matches <= 60 ticks
+const SLOW_MO_FACTOR := 0.35
 const PHASE_NAMES := ["OBSERVATION", "ACTION", "TICK_END"]
 const PERSPECTIVES := ["broadcast", "agent_a"]
 const REASONS := {
@@ -71,7 +83,7 @@ const NO_COUNTS := {"writes": 0, "took": 0, "core_hits": 0, "recovered": 0, "hit
 # Static text: the same at every position, so it reveals nothing about the match.
 const INTRO_CAPTION := "Get ready...  (the match starts after the opening cue; seek to skip)"
 const AGENT_NOTE := "Agent A is never told the outcome. Switch to Broadcast (Tab) to see it."
-const KEY_HINT := "Space play  |  Left/Right step  |  Shift+Left/Right tick  |  Home/End  |  G jump to tick  |  Tab perspective  |  -/+ speed  |  L legend  |  M sound  |  H help"
+const KEY_HINT := "Space play  |  Left/Right step  |  Shift+Left/Right tick  |  Home/End  |  G jump to tick  |  Tab perspective  |  I inspector  |  V camera  |  S slow-mo  |  -/+ speed  |  L legend  |  M sound  |  H help"
 const HELP := """Keyboard
   Ctrl+O                 Open a presentation folder (File menu)
   Space                  Play / pause
@@ -80,6 +92,9 @@ const HELP := """Keyboard
   Home / End             Restart / jump to the last tick
   G                      Jump to a tick (type it, then Enter)
   Tab                    Switch Broadcast / Agent A
+  I                      Toggle Arena Broadcast / Technical Inspector
+  V                      Toggle Wide / Auto-Focus Broadcast Camera
+  S                      Toggle Slow-Mo (0.35x) playback speed
   - / +                  Slower / faster playback
   L                      Show or hide the legend
   M                      Sound effects and arcade cues on / off (volume beside it)
@@ -97,13 +112,17 @@ var tick_limit := 0
 var sense_half_width := -1  # public ruleset constant (manifest ruleset)
 var broadcast: BroadcastModel
 var effects: BroadcastEffects
+var telemetry: BroadcastTelemetry  # broadcast mode only
 var sound: SoundEffects
+var ambient: AmbientAudio
 var agent: AgentModel
 var perspective := "broadcast"
 var index := 0
 var playing := false
 var ticks_per_second: float = SPEEDS[DEFAULT_SPEED]
 var load_error := ""
+var inspector_open := false
+var slow_mo := false
 
 var _play_base := 0  # last completed tick boundary of the playback interval
 var _play_progress := 0.0  # ticks elapsed since that boundary, in [0, 1)
@@ -111,9 +130,23 @@ var _play_index := -1  # index playback last set (anything else means a seek)
 var _syncing_slider := false
 var _sound_paused_at: Array = []  # [perspective, index] where playback paused the sound
 var _intro_left := 0.0  # seconds of the opening sequence still to play (0 = none)
+var _intro_total := 0.0
+var _last_tension := 0.0
+var _chip_signature := ""
 
+var _bg_rect: ColorRect
+var _hud: BroadcastHud
 var _ring: RingView
 var _legend: LegendView
+var _floating_legend: LegendView
+var _floating_legend_panel: PanelContainer
+var _inspector_column: VBoxContainer
+var _inspector_button: Button
+var _camera_button: Button
+var _slow_mo_button: Button
+var _chip_bar: HBoxContainer
+var _story_timeline: StoryTimeline
+var _victory_bar: HBoxContainer
 var _title: Label
 var _position_label: Label
 var _caption: Label
@@ -204,6 +237,58 @@ func set_rendering_mode(value: String) -> void:
 	if RingView.RENDER_MODES.has(value):
 		_ring.set_rendering_mode(value)
 		_rendering_button.select(RingView.RENDER_MODES.find(value))
+		_update_victory_overlay()
+
+
+## Toggle between full-bleed Arena Broadcast and Technical Inspector mode.
+func set_inspector_open(open: bool) -> void:
+	inspector_open = open
+	_inspector_column.visible = inspector_open
+	_ring.inspector_open = inspector_open
+	_ring.set_presentation_style("technical" if inspector_open else "arena")
+	_inspector_button.text = "Broadcast View" if inspector_open else "Inspector"
+	if inspector_open:
+		_legend.visible = true
+		_floating_legend_panel.visible = false
+	else:
+		_legend.visible = false
+		_floating_legend_panel.visible = false
+	_rendering_button.visible = inspector_open or _ring.rendering_mode == "classic"
+	_position_label.visible = inspector_open
+	_refresh()
+
+
+func set_auto_camera(enabled: bool) -> void:
+	_ring.set_auto_camera(enabled)
+	_camera_button.text = "Cam: Focus" if enabled else "Cam: Wide"
+
+
+func set_slow_mo(enabled: bool) -> void:
+	slow_mo = enabled
+	_slow_mo_button.text = "Slow-Mo: ON" if slow_mo else "Slow-Mo"
+
+
+func start_slow_mo_replay() -> void:
+	if not load_error.is_empty():
+		return
+	set_slow_mo(true)
+	restart()
+	set_playing(true)
+	# Skip opening rumble on instant slow-mo replay so the viewer jumps straight into action.
+	if _intro_left > 0.0:
+		sound.stop_all()
+		_intro_left = 0.0
+		_intro_total = 0.0
+		_sync_play_position()
+		_refresh()
+
+
+func start_standard_replay() -> void:
+	if not load_error.is_empty():
+		return
+	set_slow_mo(false)
+	restart()
+	set_playing(true)
 
 
 func set_speed_index(i: int) -> void:
@@ -227,12 +312,18 @@ func default_speed_index(for_perspective: String = "broadcast") -> int:
 
 func load_fixture(dir: String) -> String:
 	playing = false
+	slow_mo = false
+	if _slow_mo_button:
+		_slow_mo_button.text = "Slow-Mo"
 	if _play_button:
 		_play_button.text = "Play"  # a presentation opened during playback starts paused
 	broadcast = null
 	effects = null
+	telemetry = null
 	agent = null
 	manifest = {}
+	_chip_signature = ""
+	_story_timeline.clear_state()
 	_jumped()
 	fixture_dir = dir if dir.begins_with("res://") or dir.begins_with("user://") else dir.replace("\\", "/")
 	load_error = _load(fixture_dir)
@@ -244,9 +335,12 @@ func load_fixture(dir: String) -> String:
 		_perspective_button.select(0)
 		set_speed_index(default_speed_index())
 		index = 0
-		_refresh()  # also sets the window title for the perspective
+		_refresh(true)  # also sets the window title for the perspective
 	else:
 		_ring.clear()
+		_hud.clear_state()
+		_clear_chips()
+		_victory_bar.visible = false
 		_title.text = "Fixture rejected"
 		_position_label.text = ""
 		_caption.text = load_error
@@ -296,6 +390,7 @@ func _load(dir: String) -> String:
 	sense_half_width = int(BroadcastEffects.SENSE_HALF_WIDTH.get(String(candidate["match"]["ruleset_id"]), -1))
 	broadcast = BroadcastModel.new(b["document"])
 	effects = BroadcastEffects.new(broadcast)
+	telemetry = BroadcastTelemetry.new(broadcast, effects)
 	agent = AgentModel.new(a["document"])
 	return ""
 
@@ -322,20 +417,29 @@ func set_perspective(target: String) -> void:
 	perspective = target
 	_perspective_button.select(PERSPECTIVES.find(target))
 	index = current_model().index_for_tick_end(boundary)
+	_chip_signature = ""
 	_jumped()  # resume playback from this boundary, paced by this perspective
-	_refresh()
+	_refresh(true)
 
 
 func restart() -> void:
 	index = 0
 	_jumped()
-	_refresh()
+	_refresh(true)
 
 
 func step_frame(delta: int) -> void:
 	index = clampi(index + delta, 0, frame_count() - 1)
 	_jumped()
-	_refresh()
+	_refresh(true)
+
+
+func seek_frame(target_index: int) -> void:
+	if not load_error.is_empty():
+		return
+	index = clampi(target_index, 0, frame_count() - 1)
+	_jumped()
+	_refresh(true)
 
 
 func step_tick(delta: int) -> void:
@@ -344,9 +448,11 @@ func step_tick(delta: int) -> void:
 
 
 func seek_tick(tick: int) -> void:
+	if not load_error.is_empty():
+		return
 	index = current_model().index_for_tick_end(tick)
 	_jumped()
-	_refresh()
+	_refresh(true)
 
 
 ## The last tick of the timeline. In Agent A this is the public tick limit,
@@ -379,12 +485,16 @@ func set_playing(value: bool, ring_out: bool = false) -> void:
 		else:
 			sound.stop_all()
 			_intro_left = 0.0
+			_intro_total = 0.0
 			if load_error.is_empty() and current_tick() == 0:
 				_intro_left = sound.play_intro(index)
+				_intro_total = _intro_left
 		_sound_paused_at = []
 	elif was_playing and not playing and not ring_out:
 		sound.pause()
 		_sound_paused_at = [perspective, index]
+	if not playing and ambient:
+		ambient.stop_bed()
 	if not load_error.is_empty():
 		return
 	if playing:
@@ -397,8 +507,13 @@ func _jumped() -> void:
 	_play_index = -1
 	_sound_paused_at = []
 	_intro_left = 0.0
+	_intro_total = 0.0
 	if sound:
 		sound.stop_all()
+	if ambient:
+		ambient.stop_bed()
+	if _ring:
+		_ring.reset_motion()
 
 
 func set_sound_enabled(value: bool) -> void:
@@ -414,9 +529,12 @@ func intro_left() -> float:
 
 ## Turning sound off or the volume to zero ends the opening sequence: the match starts.
 func _sound_settings_changed() -> void:
+	if not sound.is_audible() and ambient:
+		ambient.stop_bed()
 	if _intro_left > 0.0 and not sound.is_audible():
 		sound.stop_all()
 		_intro_left = 0.0
+		_intro_total = 0.0
 		if playing:
 			_sync_play_position()
 		_refresh()
@@ -450,17 +568,20 @@ func _process(delta: float) -> void:
 		sound.play_cues([], delta)
 		if _intro_left <= 0.0:
 			_intro_left = 0.0
+			_intro_total = 0.0
 			_sync_play_position()
 		_refresh()
 		return
 	var from := index
-	_play_progress += delta * ticks_per_second
+	var effective_tps := ticks_per_second * (SLOW_MO_FACTOR if slow_mo else 1.0)
+	_play_progress += delta * effective_tps
 	var whole := int(floor(_play_progress))
 	_play_base += whole
 	_play_progress -= whole
 	if _play_base >= model.max_tick:
 		index = model.index_for_tick_end(model.max_tick)
 		_play_sounds(from, delta)
+		_trigger_live_impacts(from, index)
 		set_playing(false, true)
 		return
 	# Each frame of the next tick, its TICK_END included, gets an equal share.
@@ -469,7 +590,28 @@ func _process(delta: float) -> void:
 	index = start + int(floor(_play_progress * count))
 	_play_index = index
 	_play_sounds(from, delta)
-	_refresh()
+	_trigger_live_impacts(from, index)
+	if index != from:
+		_refresh()
+	else:
+		_update_ambient_bed(current_tick())
+
+
+func _trigger_live_impacts(from: int, to: int) -> void:
+	if perspective != "broadcast" or to <= from:
+		return
+	var hit_strength := 0.0
+	for i in range(maxi(from + 1, 1), mini(to, broadcast.frame_count() - 1) + 1):
+		var frame: Dictionary = broadcast.frames[i]
+		var p := int(frame["p"])
+		if p == 2 and not broadcast.eliminated_at(i).is_empty():
+			hit_strength = maxf(hit_strength, 7.5)
+		elif p == 1:
+			var act := effects.action_at(i)
+			if not act.is_empty() and act["kind"] == "write" and act["core_change"] == "damage":
+				hit_strength = maxf(hit_strength, 3.8)
+	if hit_strength > 0.0:
+		_ring.trigger_impact(hit_strength)
 
 
 ## Sounds of the recorded frames playback just passed, (from, index], from the
@@ -510,12 +652,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_G:
 			_jump.grab_focus()
 			_jump.select_all()
+		KEY_I:
+			set_inspector_open(not inspector_open)
+		KEY_V:
+			set_auto_camera(not _ring.auto_camera)
+		KEY_S:
+			set_slow_mo(not slow_mo)
 		KEY_MINUS, KEY_KP_SUBTRACT:
 			set_speed_index(SPEEDS.find(ticks_per_second) - 1)
 		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
 			set_speed_index(SPEEDS.find(ticks_per_second) + 1)
 		KEY_L:
 			_legend.visible = not _legend.visible
+			if not inspector_open:
+				_floating_legend_panel.visible = _legend.visible
 		KEY_M:
 			set_sound_enabled(not sound.is_enabled())
 		KEY_H, KEY_F1, KEY_SLASH:
@@ -525,7 +675,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-func _refresh() -> void:
+func _refresh(snap_camera: bool = false) -> void:
 	if not load_error.is_empty():
 		return
 	var model = current_model()
@@ -533,18 +683,58 @@ func _refresh() -> void:
 	var tick := int(state["tick"])
 	var phase: String = PHASE_NAMES[int(state["phase"])]
 	_legend.set_perspective(perspective)
+	_floating_legend.set_perspective(perspective)
+	var intro_pct := 0.0
+	if _intro_left > 0.0 and _intro_total > 0.0:
+		intro_pct = clampf(1.0 - _intro_left / _intro_total, 0.01, 0.99)
+
 	if perspective == "broadcast":
 		var shown := effects.at(index)
 		var cores := effects.cores(index)
+		var snap := telemetry.snapshot(index, state, shown, cores)
+		_last_tension = float(snap["tension"])
+		_bg_rect.color = Color("#070b14")
 		_ring.show_broadcast(state, broadcast.entrants, broadcast.arena_size, _result_banner(tick), shown, cores)
+		_ring.set_broadcast_context(snap, intro_pct, snap_camera)
+		_hud.set_broadcast_state(snap)
+		var completed_tick := tick if broadcast.is_tick_end(index) else tick - 1
+		_story_timeline.set_broadcast_state(tick, completed_tick, broadcast.max_tick, telemetry, snap["story_chips"])
+		_update_story_chips(snap["story_chips"])
 		_title.text = "Broadcast - full world state"
 		_caption.text = _broadcast_caption()
-		_side.text = _broadcast_panel(state, shown, cores)
+		if inspector_open or not playing:
+			_side.text = _broadcast_panel(state, shown, cores)
 	else:
+		_last_tension = 0.0
+		_bg_rect.color = Color("#050a11")
+		var agent_tps := agent.turning_points(index, 20)
+		agent_tps.reverse()
+		var agent_chips := _agent_story_chips(agent_tps)
+		var agent_info := {
+			"entrant_id": agent.entrant_id,
+			"display_name": BroadcastTelemetry.format_callsign(agent.entrant_name),
+			"tick": tick,
+			"tick_limit": tick_limit,
+			"receipt": state["receipt"],
+			"core_base": int(state["core_base"]),
+			"core_size": int(state["core_size"]),
+			"arena_size": agent.arena_size,
+			"contacts_count": (state["contacts"] as Array).size(),
+			"latest_tp": agent.latest_turning_point(index, 2),
+			"turning_points": agent_chips,
+		}
 		_ring.show_agent(state, agent.arena_size, sense_half_width)
+		_ring.set_agent_context(agent_info)
+		_hud.set_agent_state(agent_info)
+		_story_timeline.set_agent_state(tick, tick_limit, agent_chips)
+		_update_story_chips(agent_chips)
 		_title.text = "Agent %s (%s) - delivered information only" % [agent.entrant_id, agent.entrant_name]
 		_caption.text = _agent_caption(state)
 		_side.text = _agent_panel(state)
+
+	_camera_button.visible = perspective == "broadcast" and not inspector_open
+	_update_ambient_bed(tick)
+
 	var window_title := _window_title()
 	if get_window().title != window_title:
 		get_window().title = window_title
@@ -566,6 +756,122 @@ func _refresh() -> void:
 		FixtureLoader.source_label(manifest), match_info["ruleset_id"],
 		int(match_info["arena_size"]), int(match_info["seed"]),
 	]
+	_update_victory_overlay()
+
+
+func _update_ambient_bed(tick: int) -> void:
+	if ambient:
+		var at_end := perspective == "broadcast" and _at_recorded_end(tick)
+		ambient.update_bed(playing, sound.is_audible(), _intro_left > 0.0, at_end, perspective, _last_tension)
+
+
+func _update_victory_overlay() -> void:
+	if _victory_bar == null:
+		return
+	var show_victory := (
+		load_error.is_empty()
+		and perspective == "broadcast"
+		and not inspector_open
+		and _ring.presentation_style == "arena"
+		and _ring.rendering_mode == "filled_arcs"
+		and broadcast != null
+		and _at_recorded_end(current_tick())
+	)
+	_victory_bar.visible = show_victory
+	if show_victory:
+		_position_victory_bar()
+
+
+func _position_victory_bar() -> void:
+	if _victory_bar == null or _ring == null:
+		return
+	var r_size := _ring.size
+	if r_size.x <= 1.0 or r_size.y <= 1.0:
+		return
+	var bar_w := maxf(_victory_bar.get_combined_minimum_size().x, 220.0)
+	_victory_bar.size = Vector2(bar_w, 28.0)
+	_victory_bar.position = Vector2(r_size.x * 0.5 - bar_w * 0.5, r_size.y * 0.5 + 68.0).floor()
+
+
+static func _agent_story_chips(agent_tps: Array) -> Array:
+	var out: Array = []
+	for tp in agent_tps:
+		var kind := String(tp["kind"])
+		var t := int(tp["t"])
+		var acc := Color("#38c9ff")
+		var lbl := "t%d Event" % t
+		match kind:
+			"deployment":
+				lbl = "t%d Deploy" % t
+			"first_contact":
+				lbl = "t%d Contact" % t
+				acc = BroadcastTelemetry.COLOR_GOLD
+			"reacquire":
+				lbl = "t%d Reacquire" % t
+				acc = BroadcastTelemetry.COLOR_GOLD
+			"read_enemy_owned":
+				lbl = "t%d Enemy Read" % t
+				acc = BroadcastTelemetry.COLOR_GOLD
+			"read_own_core_damaged":
+				lbl = "t%d Core Breach" % t
+				acc = BroadcastTelemetry.COLOR_CRIMSON
+			"read_own_core_recovered":
+				lbl = "t%d Core Restored" % t
+				acc = BroadcastTelemetry.COLOR_RECOVERY
+		out.append({"i": int(tp["i"]), "t": t, "kind": kind, "label": lbl, "text": String(tp["text"]), "accent": acc})
+	return out
+
+
+func _clear_chips() -> void:
+	_chip_signature = ""
+	if _chip_bar == null:
+		return
+	for child in _chip_bar.get_children():
+		_chip_bar.remove_child(child)
+		child.free()
+
+
+func _update_story_chips(chips: Array) -> void:
+	if _chip_bar == null:
+		return
+	var recent := chips.slice(maxi(0, chips.size() - 6), chips.size())
+	var sig := "%s|%d" % [perspective, chips.size()]
+	if not recent.is_empty():
+		sig += "|%d" % int(recent[-1]["i"])
+	if sig == _chip_signature:
+		return
+	_chip_signature = sig
+	for child in _chip_bar.get_children():
+		_chip_bar.remove_child(child)
+		child.free()
+	var prefix := Label.new()
+	prefix.text = "TURNING POINTS" if perspective == "broadcast" else "DELIVERED MOMENTS"
+	prefix.add_theme_font_size_override("font_size", 10)
+	prefix.add_theme_color_override("font_color", Color("#7d93b0"))
+	_chip_bar.add_child(prefix)
+	if recent.is_empty():
+		var empty := Label.new()
+		empty.text = "  Press Space to watch  •  Tab for Agent A cockpit  •  I for Technical Inspector  •  V for Focus Camera" if perspective == "broadcast" else "  Delivered sensing and read turning points appear here as Agent A receives them."
+		empty.add_theme_font_size_override("font_size", 11)
+		empty.add_theme_color_override("font_color", Color("#607694"))
+		_chip_bar.add_child(empty)
+		return
+	for chip in recent:
+		var btn := Button.new()
+		btn.text = String(chip["label"])
+		btn.tooltip_text = String(chip["text"])
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 11)
+		var acc: Color = chip.get("accent", BroadcastTelemetry.COLOR_GOLD)
+		var st := _flat_box(Color("#10192b"), Color(acc, 0.72), 1, 3, 7, 2)
+		var st_h := _flat_box(Color("#192845"), acc, 1, 3, 7, 2)
+		btn.add_theme_stylebox_override("normal", st)
+		btn.add_theme_stylebox_override("hover", st_h)
+		btn.add_theme_stylebox_override("pressed", st_h)
+		btn.add_theme_color_override("font_color", acc.lightened(0.32))
+		var target_i := int(chip["i"])
+		btn.pressed.connect(func() -> void: seek_frame(target_i))
+		_chip_bar.add_child(btn)
 
 
 ## While playing, mid-tick frames go by too fast to read, so the caption holds
@@ -809,14 +1115,73 @@ func _agent_panel(state: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+static func _flat_box(bg: Color, border: Color, border_w: int = 1, radius: int = 4, pad_x: int = 9, pad_y: int = 4) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(border_w)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	return sb
+
+
+func _build_broadcast_theme() -> Theme:
+	var t := Theme.new()
+	var btn_n := _flat_box(Color("#121b2d"), Color("#263854"), 1, 4, 9, 4)
+	var btn_h := _flat_box(Color("#1b2a44"), Color("#38c9ff"), 1, 4, 9, 4)
+	var btn_p := _flat_box(Color("#0e223a"), Color("#38c9ff"), 1, 4, 9, 4)
+	var btn_d := _flat_box(Color("#0d1320"), Color("#1a2436"), 1, 4, 9, 4)
+	for cls in ["Button", "OptionButton", "MenuButton", "CheckButton"]:
+		t.set_stylebox("normal", cls, btn_n)
+		t.set_stylebox("hover", cls, btn_h)
+		t.set_stylebox("pressed", cls, btn_p)
+		t.set_stylebox("focus", cls, btn_h)
+		t.set_stylebox("disabled", cls, btn_d)
+		t.set_color("font_color", cls, Color("#dce8fa"))
+		t.set_color("font_hover_color", cls, Color("#ffffff"))
+		t.set_color("font_pressed_color", cls, Color("#8ce6ff"))
+		t.set_color("font_disabled_color", cls, Color("#4c5d75"))
+		t.set_font_size("font_size", cls, 12)
+	var edit_n := _flat_box(Color("#0c1322"), Color("#263854"), 1, 4, 7, 3)
+	var edit_f := _flat_box(Color("#0f1a2e"), Color("#38c9ff"), 1, 4, 7, 3)
+	t.set_stylebox("normal", "LineEdit", edit_n)
+	t.set_stylebox("focus", "LineEdit", edit_f)
+	t.set_color("font_color", "LineEdit", Color("#eef5ff"))
+	t.set_font_size("font_size", "LineEdit", 12)
+	var panel := _flat_box(Color("#0a101d", 0.96), Color("#263854"), 1, 6, 14, 12)
+	t.set_stylebox("panel", "PanelContainer", panel)
+	t.set_color("font_color", "Label", Color("#d2dff2"))
+	return t
+
+
 func _build_ui() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	var root := VBoxContainer.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_theme_constant_override("separation", 6)
-	add_child(root)
+	theme = _build_broadcast_theme()
 
+	_bg_rect = ColorRect.new()
+	_bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bg_rect.color = Color("#070b14")
+	_bg_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bg_rect)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 6)
+	margin.add_theme_constant_override("margin_right", 6)
+	margin.add_theme_constant_override("margin_top", 4)
+	margin.add_theme_constant_override("margin_bottom", 4)
+	add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 4)
+	margin.add_child(root)
+
+	# 1. Slim Top Broadcast Bar.
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 6)
 	root.add_child(header)
 	_file_menu = MenuButton.new()
 	_file_menu.text = "File"
@@ -830,55 +1195,118 @@ func _build_ui() -> void:
 	file_popup.add_item("Quit", MENU_QUIT)
 	file_popup.id_pressed.connect(_on_file_menu)
 	header.add_child(_file_menu)
+
 	_title = Label.new()
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title.add_theme_font_size_override("font_size", 20)
+	_title.add_theme_font_size_override("font_size", 13)
+	_title.add_theme_color_override("font_color", Color("#9ab0cc"))
 	header.add_child(_title)
+
 	_perspective_button = OptionButton.new()
 	_perspective_button.focus_mode = Control.FOCUS_NONE
 	_perspective_button.add_item("Broadcast")
 	_perspective_button.add_item("Agent A")
 	_perspective_button.item_selected.connect(func(i: int) -> void: set_perspective(PERSPECTIVES[i]))
 	header.add_child(_perspective_button)
+
+	_camera_button = _add_button(header, "Cam: Wide", func() -> void: set_auto_camera(not _ring.auto_camera))
+	_camera_button.tooltip_text = "Toggle Wide Full-Ring / Dynamic Auto-Focus Camera (V)"
+
+	_slow_mo_button = _add_button(header, "Slow-Mo", func() -> void: set_slow_mo(not slow_mo))
+	_slow_mo_button.tooltip_text = "Toggle 0.35x Slow-Motion Playback (S)"
+
+	_inspector_button = _add_button(header, "Inspector", func() -> void: set_inspector_open(not inspector_open))
+	_inspector_button.tooltip_text = "Toggle Technical Inspector Drawer & Classic/Filled Arcs Ring (I)"
+
 	_rendering_button = OptionButton.new()
 	_rendering_button.focus_mode = Control.FOCUS_NONE
 	_rendering_button.add_item("Classic")
 	_rendering_button.add_item("Filled Arcs")
 	_rendering_button.select(1)
+	_rendering_button.visible = false
 	_rendering_button.tooltip_text = "Memory rendering (same arena coordinates)"
 	_rendering_button.item_selected.connect(func(i: int) -> void: set_rendering_mode(RingView.RENDER_MODES[i]))
 	header.add_child(_rendering_button)
 
+	# 2. Top Broadcast Scoreboard / Agent A Blind Cockpit Header.
+	_hud = BroadcastHud.new()
+	root.add_child(_hud)
+
+	# 3. Main Stage Body (Full-Width Arena + Collapsible Technical Inspector Drawer).
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 6)
 	root.add_child(body)
+
 	_ring = RingView.new()
 	_ring.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ring.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_ring.size_flags_stretch_ratio = 2.0
+	_ring.resized.connect(_position_victory_bar)
 	body.add_child(_ring)
-	var column := VBoxContainer.new()
-	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(column)
+
+	# Victory Ceremony interactive replay buttons (floating inside the Victory Card at recorded end only).
+	_victory_bar = HBoxContainer.new()
+	_victory_bar.visible = false
+	_victory_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_victory_bar.add_theme_constant_override("separation", 8)
+	var slow_replay_btn := Button.new()
+	slow_replay_btn.text = "Slow-Mo Replay (0.35x)"
+	slow_replay_btn.focus_mode = Control.FOCUS_NONE
+	slow_replay_btn.add_theme_stylebox_override("normal", _flat_box(Color("#12314a"), Color("#38c9ff"), 1, 4, 10, 4))
+	slow_replay_btn.add_theme_stylebox_override("hover", _flat_box(Color("#194568"), Color("#8ce6ff"), 1, 4, 10, 4))
+	slow_replay_btn.pressed.connect(start_slow_mo_replay)
+	_victory_bar.add_child(slow_replay_btn)
+	var replay_btn := Button.new()
+	replay_btn.text = "Replay"
+	replay_btn.focus_mode = Control.FOCUS_NONE
+	replay_btn.pressed.connect(start_standard_replay)
+	_victory_bar.add_child(replay_btn)
+	var insp_btn := Button.new()
+	insp_btn.text = "Inspect"
+	insp_btn.focus_mode = Control.FOCUS_NONE
+	insp_btn.pressed.connect(func() -> void: set_inspector_open(true))
+	_victory_bar.add_child(insp_btn)
+	_ring.add_child(_victory_bar)
+
+	# Collapsible Technical Inspector Column (full R1-A side panel + legend).
+	_inspector_column = VBoxContainer.new()
+	_inspector_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inspector_column.custom_minimum_size = Vector2(360, 0)
+	_inspector_column.visible = false
+	body.add_child(_inspector_column)
+
+	var side_panel := PanelContainer.new()
+	side_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side_panel.add_theme_stylebox_override("panel", _flat_box(Color("#0a101d"), Color("#1e2d45"), 1, 4, 8, 6))
+	_inspector_column.add_child(side_panel)
 	_side = RichTextLabel.new()
 	_side.bbcode_enabled = true
 	_side.focus_mode = Control.FOCUS_NONE
 	_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_side.add_theme_font_size_override("normal_font_size", 14)
-	column.add_child(_side)
+	_side.add_theme_font_size_override("normal_font_size", 13)
+	side_panel.add_child(_side)
+
 	_legend = LegendView.new()
 	_legend.set_perspective("broadcast")
-	column.add_child(_legend)
+	_legend.visible = false
+	_inspector_column.add_child(_legend)
 
-	_caption = Label.new()
-	_caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_caption.clip_text = true
-	root.add_child(_caption)
-	_position_label = Label.new()
-	root.add_child(_position_label)
+	# 4. Turning-Point Clickable Story Chips Bar.
+	_chip_bar = HBoxContainer.new()
+	_chip_bar.custom_minimum_size = Vector2(0, 24)
+	_chip_bar.add_theme_constant_override("separation", 6)
+	root.add_child(_chip_bar)
+
+	# 5. Progressive Telemetry Scrubber + Hidden Synced HSlider for Test Compatibility.
+	_story_timeline = StoryTimeline.new()
+	_story_timeline.seek_requested.connect(func(t: int) -> void: seek_tick(t))
+	root.add_child(_story_timeline)
 
 	_timeline = HSlider.new()
 	_timeline.step = 1
 	_timeline.focus_mode = Control.FOCUS_NONE
+	_timeline.visible = false
 	_timeline.value_changed.connect(
 		func(value: float) -> void:
 			if not _syncing_slider:
@@ -886,12 +1314,33 @@ func _build_ui() -> void:
 	)
 	root.add_child(_timeline)
 
+	# 6. Live Caption + Position Readout Row.
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", 12)
+	root.add_child(status_row)
+	_caption = Label.new()
+	_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_caption.clip_text = true
+	_caption.add_theme_font_size_override("font_size", 12)
+	_caption.add_theme_color_override("font_color", Color("#c9dbf2"))
+	status_row.add_child(_caption)
+	_position_label = Label.new()
+	_position_label.visible = false
+	_position_label.add_theme_font_size_override("font_size", 12)
+	_position_label.add_theme_color_override("font_color", Color("#7f94b0"))
+	status_row.add_child(_position_label)
+
+	# 7. Compact Broadcast Transport Deck.
 	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 5)
 	root.add_child(controls)
 	_add_button(controls, "Restart", restart)
 	_add_button(controls, "<< Tick", func() -> void: step_tick(-1))
 	_add_button(controls, "< Step", func() -> void: step_frame(-1))
 	_play_button = _add_button(controls, "Play", func() -> void: set_playing(not playing))
+	_play_button.add_theme_stylebox_override("normal", _flat_box(Color("#12304a"), Color("#38c9ff"), 1, 4, 14, 4))
+	_play_button.add_theme_stylebox_override("hover", _flat_box(Color("#1b4568"), Color("#8ce6ff"), 1, 4, 14, 4))
 	_add_button(controls, "Step >", func() -> void: step_frame(1))
 	_add_button(controls, "Tick >>", func() -> void: step_tick(1))
 	_add_button(controls, "End", jump_to_end)
@@ -904,9 +1353,11 @@ func _build_ui() -> void:
 	controls.add_child(_speed_button)
 	var jump_label := Label.new()
 	jump_label.text = "  Tick"
+	jump_label.add_theme_font_size_override("font_size", 12)
+	jump_label.add_theme_color_override("font_color", Color("#8aa1be"))
 	controls.add_child(jump_label)
 	_jump = LineEdit.new()
-	_jump.custom_minimum_size = Vector2(64, 0)
+	_jump.custom_minimum_size = Vector2(56, 0)
 	_jump.placeholder_text = "G"
 	# G or a click focuses the field; Tab focus navigation never parks in it, so
 	# Tab always reaches the perspective shortcut in _unhandled_input.
@@ -931,9 +1382,16 @@ func _build_ui() -> void:
 	_add_button(controls, "Go", func() -> void: jump_to_tick(_jump.text))
 	_add_button(controls, "Help", func() -> void: _help.visible = not _help.visible)
 	_controls.append_array([_perspective_button, _speed_button, _timeline])
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	controls.add_child(spacer)
+
 	# Sound settings belong to the session, not the fixture, so they stay enabled.
 	sound = SoundEffects.new()
 	add_child(sound)
+	ambient = AmbientAudio.new()
+	add_child(ambient)
 	_sound_toggle = CheckButton.new()
 	_sound_toggle.text = "Sound"
 	_sound_toggle.focus_mode = Control.FOCUS_NONE
@@ -945,7 +1403,7 @@ func _build_ui() -> void:
 	_volume.max_value = 100
 	_volume.step = 5
 	_volume.value = round(sound.volume() * 100.0)
-	_volume.custom_minimum_size = Vector2(90, 0)
+	_volume.custom_minimum_size = Vector2(86, 0)
 	_volume.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_volume.focus_mode = Control.FOCUS_NONE  # Left/Right stay playback keys
 	_volume.tooltip_text = "Sound effects volume"
@@ -956,20 +1414,40 @@ func _build_ui() -> void:
 	)
 	controls.add_child(_volume)
 
+	# 8. Compact Footer / Provenance Line (single sleek bottom row).
+	var bottom_row := HBoxContainer.new()
+	bottom_row.add_theme_constant_override("separation", 12)
+	root.add_child(bottom_row)
+	_footer = Label.new()
+	_footer.add_theme_font_size_override("font_size", 11)
+	_footer.add_theme_color_override("font_color", Color("#647a96"))
+	bottom_row.add_child(_footer)
 	_hint = Label.new()
 	_hint.text = KEY_HINT
-	_hint.add_theme_font_size_override("font_size", 12)
-	_hint.add_theme_color_override("font_color", Color(0.7, 0.7, 0.74))
-	root.add_child(_hint)
-	_footer = Label.new()
-	_footer.add_theme_font_size_override("font_size", 12)
-	root.add_child(_footer)
+	_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_hint.clip_text = true
+	_hint.add_theme_font_size_override("font_size", 11)
+	_hint.add_theme_color_override("font_color", Color("#556982"))
+	bottom_row.add_child(_hint)
 
+	# Floating Legend Overlay (for pressing L while in Arena Broadcast mode).
+	_floating_legend_panel = PanelContainer.new()
+	_floating_legend_panel.visible = false
+	_floating_legend_panel.custom_minimum_size = Vector2(440, 0)
+	_floating_legend = LegendView.new()
+	_floating_legend.set_perspective("broadcast")
+	_floating_legend_panel.add_child(_floating_legend)
+	add_child(_floating_legend_panel)
+	_floating_legend_panel.resized.connect(func() -> void: _floating_legend_panel.position = Vector2(size.x - _floating_legend_panel.size.x - 20.0, 106.0).floor())
+
+	# Keyboard Help Overlay.
 	_help = PanelContainer.new()
 	_help.visible = false
 	var help_text := Label.new()
 	help_text.text = HELP
-	help_text.add_theme_font_size_override("font_size", 15)
+	help_text.add_theme_font_size_override("font_size", 14)
 	_help.add_child(help_text)
 	add_child(_help)
 	_help.resized.connect(func() -> void: _help.position = ((size - _help.size) / 2.0).floor())

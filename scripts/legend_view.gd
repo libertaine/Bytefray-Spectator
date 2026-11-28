@@ -50,12 +50,13 @@ func text() -> String:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.1, 0.1, 0.13))
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#0a101d"))
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#1e2d45"), false, 1.0)
 	var font := ThemeDB.fallback_font
 	var y := 4.0
 	for row in rows():
 		_glyph(String(row[0]), Vector2(8, y + ROW / 2.0))
-		draw_string(font, Vector2(64, y + 14), String(row[1]), HORIZONTAL_ALIGNMENT_LEFT, size.x - 70, 13, Color(0.85, 0.85, 0.88))
+		draw_string(font, Vector2(64, y + 14), String(row[1]), HORIZONTAL_ALIGNMENT_LEFT, size.x - 70, 13, Color("#dce8f8"))
 		y += ROW
 
 
