@@ -11,6 +11,8 @@ extends Control
 ## Effects are drawn from what the models hand over for the current frame and
 ## nothing else: the view keeps no history, so a seek can never leave one behind.
 
+const ArenaRenderer := preload("res://scripts/arena_renderer.gd")
+
 const ENTRANT_COLORS: Array[Color] = [
 	Color("#3fb6ff"), Color("#ff9f43"), Color("#c18bff"), Color("#5be37d"),
 ]
@@ -18,6 +20,7 @@ const UNOWNED := Color(0.20, 0.21, 0.25)
 const FILLED_UNOWNED := Color("#191a1f")
 const MEMORY_DEPTH := 40.0
 const RENDER_MODES := ["classic", "filled_arcs"]
+const PRESENTATION_STYLES := ["arena", "technical"]
 const BACKGROUND := Color(0.07, 0.07, 0.09)
 const UNKNOWN := Color(0.14, 0.14, 0.17)
 const SAMPLE_COLORS := {
@@ -32,6 +35,9 @@ const CRITICAL := Color("#ff4040")
 const AGE_ALPHA: Array[float] = [1.0, 0.5, 0.25]
 
 var rendering_mode := "filled_arcs"
+var presentation_style := "arena"
+var auto_camera := false
+var inspector_open := false
 # Geometry only: never cache ownership, colours or broadcast effects here.
 var _wedge_geometry: Array[PackedVector2Array] = []
 var _geometry_key: Array = []
@@ -43,8 +49,223 @@ var entrants: Array = []  # broadcast mode only
 var banner := ""  # broadcast mode only
 var effects: Dictionary = {}  # broadcast mode only
 var cores: Array = []  # broadcast mode only
+var broadcast_snap: Dictionary = {}  # broadcast mode only (dropped on show_agent/clear)
+var agent_info: Dictionary = {}  # agent mode only
+var intro_progress := 0.0  # 0..1 during opening charge sequence
 var agent_color := ENTRANT_COLORS[0]
 var sense_half_width := -1  # public ruleset constant
+
+# Camera & impact recoil state (purely visual; snaps deterministically on seek/switch).
+var _cam_center := Vector2.ZERO
+var _cam_zoom := 1.0
+var _cam_target_center := Vector2.ZERO
+var _cam_target_zoom := 1.0
+var _shake_amp := 0.0
+var _shake_phase := 0.0
+var _arena_backdrop: Node2D
+var _arena_ruler: Control
+var _arena_geometry: Node2D
+var _arena_foreground: Control
+var _retain_radar := true
+var _backdrop_inputs: Array = []
+var _geometry_inputs: Array = []
+var _geometry_flashes: Dictionary = {}
+var _core_wing: Control
+var _feed_wing: Control
+var _telemetry_wing: Control
+var _core_wing_inputs: Array = []
+var _feed_wing_chips: Array = []
+var _wing_tension := -1.0
+var _wing_events: Dictionary = {}
+
+
+func _ready() -> void:
+	_arena_backdrop = _make_moving_layer(_draw_arena_backdrop)
+	_arena_ruler = _make_layer(_draw_arena_ruler)
+	_arena_geometry = _make_moving_layer(_draw_arena_geometry)
+	_arena_foreground = _make_layer(_draw_arena_foreground)
+	_core_wing = _make_layer(_draw_core_wing)
+	_feed_wing = _make_layer(_draw_feed_wing)
+	_telemetry_wing = _make_layer(_draw_telemetry_wing)
+	resized.connect(_resize_presentation)
+	_redraw_presentation()
+
+
+func _make_moving_layer(draw_layer: Callable) -> Node2D:
+	# Moving arena geometry must retain fractional recoil. Controls snap
+	# their canvas transforms to whole pixels by default.
+	var layer := Node2D.new()
+	layer.hide()
+	layer.draw.connect(draw_layer)
+	add_child(layer)
+	return layer
+
+
+func _make_layer(draw_layer: Callable) -> Control:
+	var layer := Control.new()
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.hide()
+	layer.draw.connect(draw_layer)
+	add_child(layer)
+	return layer
+
+
+func _resize_presentation() -> void:
+	_core_wing_inputs = []
+	_feed_wing_chips = []
+	_wing_tension = -1.0
+	_redraw_presentation()
+	_feed_wing.queue_redraw()
+
+
+func _redraw_presentation() -> void:
+	_update_arena(true)
+	_update_wings()
+	queue_redraw()
+
+
+func _update_arena(rebuild_geometry: bool) -> void:
+	if _arena_geometry == null:
+		return
+	var was_visible := _arena_geometry.visible
+	var show_arena := mode == "broadcast" and presentation_style == "arena" \
+		and rendering_mode == "filled_arcs" and not broadcast_snap.is_empty()
+	_arena_backdrop.visible = show_arena
+	_arena_ruler.visible = show_arena
+	_arena_geometry.visible = show_arena
+	_arena_foreground.visible = show_arena
+	if show_arena:
+		# Recoil is a translation. Keep the existing geometry while the stage
+		# shakes, and rebuild labels against the fixed screen bounds.
+		var shake := _camera_shake()
+		_arena_backdrop.position = shake
+		_arena_geometry.position = shake
+		if rebuild_geometry or not was_visible:
+			_retain_radar = not ArenaRenderer.radar_has_text(effects)
+			var camera := [size, _cam_center, _cam_zoom, inspector_open, arena_size]
+			var profiles: Array = broadcast_snap["profiles"]
+			var flashes := ownership_flashes()
+			var radar: Array = effects.get("senses", []) if _retain_radar else []
+			var geometry_inputs := [camera, profiles, entrants, state["owners"], state["alive"], cores,
+				int(state["tick"]) == 0, broadcast_snap["close_spawn"], flashes, radar]
+			if _geometry_inputs != geometry_inputs:
+				_geometry_inputs = geometry_inputs
+				_geometry_flashes = flashes
+				_arena_geometry.queue_redraw()
+			var momentum := float(broadcast_snap["momentum"])
+			var glow_side := signf(momentum) if absf(momentum) > 0.12 else 0.0
+			var inputs := [camera, profiles,
+				broadcast_snap["tension"], glow_side, broadcast_snap["at_end"]]
+			if _backdrop_inputs != inputs:
+				_backdrop_inputs = inputs
+				_arena_backdrop.queue_redraw()
+		_arena_ruler.queue_redraw()
+		_arena_foreground.queue_redraw()
+	elif was_visible:
+		_backdrop_inputs = []
+		_geometry_inputs = []
+		_geometry_flashes = {}
+		_retain_radar = true
+		_arena_backdrop.position = Vector2.ZERO
+		_arena_geometry.position = Vector2.ZERO
+		_arena_backdrop.queue_redraw()
+		_arena_ruler.queue_redraw()
+		_arena_geometry.queue_redraw()
+		_arena_foreground.queue_redraw()
+
+
+func _camera_shake() -> Vector2:
+	return Vector2(cos(_shake_phase), sin(_shake_phase * 1.37)) * _shake_amp if _shake_amp > 0.0 else Vector2.ZERO
+
+
+func _arena_layout() -> Dictionary:
+	var cam_center := _cam_center if _cam_center != Vector2.ZERO else size * 0.5
+	return ArenaRenderer.broadcast_layout(size, cam_center, _cam_zoom, inspector_open or _cam_zoom > 1.12)
+
+
+func _draw_arena_backdrop() -> void:
+	ArenaRenderer.draw_broadcast_backdrop(_arena_backdrop, _arena_layout(), broadcast_snap, arena_size)
+
+
+func _draw_arena_ruler() -> void:
+	ArenaRenderer.draw_broadcast_ruler(_arena_ruler, _arena_layout(), _camera_shake(), arena_size)
+
+
+func _draw_arena_geometry() -> void:
+	ArenaRenderer.draw_broadcast_geometry(_arena_geometry, state, entrants, arena_size,
+		effects, cores, broadcast_snap, _geometry_flashes, _arena_layout(), _retain_radar)
+
+
+func _draw_arena_foreground() -> void:
+	var wing_width := _wing_width() if _core_wing.visible else 0.0
+	ArenaRenderer.draw_broadcast_foreground(_arena_foreground, size, state, entrants,
+		arena_size, banner, effects, cores, broadcast_snap, _arena_layout(), _camera_shake(),
+		intro_progress, wing_width, _retain_radar)
+
+
+func _update_wings() -> void:
+	if _core_wing == null:
+		return
+	var profiles: Array = broadcast_snap.get("profiles", [])
+	var show_wings := mode == "broadcast" and presentation_style == "arena" \
+		and rendering_mode == "filled_arcs" and not inspector_open and _cam_zoom <= 1.12 \
+		and size.x >= 960.0 and profiles.size() >= 2
+	var was_visible := _core_wing.visible
+	_core_wing.visible = show_wings
+	_feed_wing.visible = show_wings
+	_telemetry_wing.visible = show_wings
+	if not show_wings:
+		if was_visible:
+			# Clear the retained draw commands when leaving the wide Broadcast view.
+			_core_wing.queue_redraw()
+			_feed_wing.queue_redraw()
+			_telemetry_wing.queue_redraw()
+		_core_wing_inputs = []
+		_feed_wing_chips = []
+		_wing_tension = -1.0
+		_wing_events = {}
+		return
+
+	# Armor and roster depend on the core cells and live roster, independently
+	# of arena recoil, remote ownership and the rest of the turning-point feed.
+	var owners: PackedInt32Array = state["owners"]
+	var armor := PackedInt32Array()
+	for e in 2:
+		for cell in profiles[e]["core_cells"]:
+			armor.append(owners[cell] if cell >= 0 and cell < owners.size() else -1)
+	var cell_events := ArenaRenderer.core_wing_events(effects)
+	var inputs := [profiles, cores, armor, broadcast_snap["processes"], cell_events]
+	if _core_wing_inputs != inputs:
+		_core_wing_inputs = inputs
+		_wing_events = cell_events
+		_core_wing.queue_redraw()
+
+	var chips: Array = broadcast_snap["story_chips"]
+	var recent := chips.slice(maxi(0, chips.size() - 7))
+	if _feed_wing_chips != recent:
+		_feed_wing_chips = recent
+		_feed_wing.queue_redraw()
+
+	var tension := float(broadcast_snap["tension"])
+	if _wing_tension != tension:
+		_wing_tension = tension
+		_telemetry_wing.queue_redraw()
+
+
+func _wing_width() -> float:
+	return clampf((size.x - minf(size.x, size.y) * 1.12) * 0.45, 232.0, 286.0)
+
+
+func _draw_core_wing() -> void:
+	ArenaRenderer.draw_core_wings(_core_wing, size, _wing_width(), state["owners"], broadcast_snap, _wing_events)
+
+
+func _draw_feed_wing() -> void:
+	ArenaRenderer.draw_feed_wing(_feed_wing, size, _wing_width(), _feed_wing_chips)
+
+
+func _draw_telemetry_wing() -> void:
+	ArenaRenderer.draw_telemetry_wing(_telemetry_wing, size, _wing_width(), broadcast_snap)
 
 
 func show_broadcast(new_state: Dictionary, broadcast_entrants: Array, cells: int, result_banner: String = "", new_effects: Dictionary = {}, core_status: Array = []) -> void:
@@ -54,8 +275,24 @@ func show_broadcast(new_state: Dictionary, broadcast_entrants: Array, cells: int
 	banner = result_banner
 	effects = new_effects
 	cores = core_status
+	agent_info = {}
 	state = new_state
 	queue_redraw()
+
+
+func set_broadcast_context(snap: Dictionary, intro_pct: float = 0.0, snap_camera: bool = false) -> void:
+	if mode != "broadcast":
+		broadcast_snap = {}
+		intro_progress = 0.0
+		return
+	broadcast_snap = snap
+	intro_progress = clampf(intro_pct, 0.0, 1.0)
+	_update_camera_target()
+	if snap_camera:
+		_cam_center = _cam_target_center
+		_cam_zoom = _cam_target_zoom
+		_shake_amp = 0.0
+	_redraw_presentation()
 
 
 func show_agent(new_state: Dictionary, cells: int, half_width: int = -1) -> void:
@@ -65,8 +302,21 @@ func show_agent(new_state: Dictionary, cells: int, half_width: int = -1) -> void
 	banner = ""
 	effects = {}
 	cores = []
+	broadcast_snap = {}
+	intro_progress = 0.0
+	_cam_zoom = 1.0
+	_cam_target_zoom = 1.0
+	_shake_amp = 0.0
 	sense_half_width = half_width
 	state = new_state
+	_redraw_presentation()
+
+
+func set_agent_context(info: Dictionary) -> void:
+	if mode != "agent":
+		agent_info = {}
+		return
+	agent_info = info
 	queue_redraw()
 
 
@@ -76,14 +326,86 @@ func clear() -> void:
 	banner = ""
 	effects = {}
 	cores = []
+	broadcast_snap = {}
+	agent_info = {}
+	intro_progress = 0.0
+	_cam_zoom = 1.0
+	_cam_target_zoom = 1.0
+	_shake_amp = 0.0
 	state = {}
-	queue_redraw()
+	_redraw_presentation()
 
 
 func set_rendering_mode(value: String) -> void:
 	if RENDER_MODES.has(value):
 		rendering_mode = value
-		queue_redraw()
+		_redraw_presentation()
+
+
+func set_presentation_style(value: String) -> void:
+	if PRESENTATION_STYLES.has(value):
+		presentation_style = value
+		_redraw_presentation()
+
+
+func set_auto_camera(enabled: bool) -> void:
+	auto_camera = enabled
+	_update_camera_target()
+	if not auto_camera:
+		_cam_zoom = 1.0
+		_cam_center = size * 0.5
+	_redraw_presentation()
+
+
+func trigger_impact(strength: float) -> void:
+	if mode == "broadcast" and presentation_style == "arena":
+		_shake_amp = maxf(_shake_amp, clampf(strength, 0.0, 9.0))
+
+
+func reset_motion() -> void:
+	_shake_amp = 0.0
+	_update_camera_target()
+	_cam_center = _cam_target_center
+	_cam_zoom = _cam_target_zoom
+	_redraw_presentation()
+
+
+func _update_camera_target() -> void:
+	var base := size * 0.5
+	_cam_target_center = base
+	_cam_target_zoom = 1.0
+	if not auto_camera or mode != "broadcast" or presentation_style != "arena" or broadcast_snap.is_empty():
+		return
+	var focus: Dictionary = broadcast_snap.get("focus", {})
+	if not bool(focus.get("active", false)) or bool(focus.get("dual_front", false)) or bool(broadcast_snap.get("at_end", false)):
+		return
+	var base_radius := minf(size.x * (0.30 if inspector_open else 0.28), size.y * 0.345)
+	var cell := float(focus.get("center_cell", 0.0))
+	var focus_pt := _at(base, base_radius * 0.85, cell)
+	_cam_target_center = base.lerp(focus_pt, 0.72)
+	_cam_target_zoom = 1.38
+
+
+func _process(delta: float) -> void:
+	var dirty := false
+	var was_wide := _cam_zoom <= 1.12
+	var camera_moved := _cam_center.distance_to(_cam_target_center) > 0.25 or absf(_cam_zoom - _cam_target_zoom) > 0.002
+	if camera_moved:
+		var k := clampf(delta * 5.5, 0.0, 1.0)
+		_cam_center = _cam_center.lerp(_cam_target_center, k)
+		_cam_zoom = lerpf(_cam_zoom, _cam_target_zoom, k)
+		dirty = true
+	if _shake_amp > 0.05:
+		_shake_phase += delta * 62.0
+		_shake_amp = maxf(0.0, _shake_amp - delta * 26.0)
+		dirty = true
+	elif _shake_amp > 0.0:
+		_shake_amp = 0.0
+		dirty = true
+	if dirty:
+		if was_wide != (_cam_zoom <= 1.12):
+			_update_wings()
+		_update_arena(camera_moved)
 
 
 ## Same outer edge as Classic's stroke; depth extends inward only. All existing
@@ -252,9 +574,17 @@ func _alpha(age: int) -> float:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND)
 	if state.is_empty():
+		draw_rect(Rect2(Vector2.ZERO, size), ArenaRenderer.BG_BROADCAST if presentation_style == "arena" else BACKGROUND)
 		return
+	if presentation_style == "arena" and rendering_mode == "filled_arcs":
+		if mode == "broadcast" and not broadcast_snap.is_empty():
+			draw_rect(Rect2(Vector2.ZERO, size), ArenaRenderer.BG_BROADCAST)
+			return
+		elif mode == "agent":
+			ArenaRenderer.draw_agent(self, state, arena_size, sense_half_width, agent_info, inspector_open)
+			return
+	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND)
 	var center := size / 2.0
 	var radius := minf(size.x, size.y) * 0.34
 	var width := maxf(radius * 0.10, 6.0)

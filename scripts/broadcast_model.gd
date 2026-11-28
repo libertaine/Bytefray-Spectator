@@ -81,13 +81,15 @@ func index_for_tick_end(tick: int) -> int:
 func owners_at(index: int) -> PackedInt32Array:
 	if index == _cached_index:
 		return _cached_owners
-	if _cached_index >= 0 and index == _cached_index + 1:
-		_apply_changes(_cached_owners, frames[index])
-	else:
-		var key := index / KEYFRAME_INTERVAL
+	var key := index / KEYFRAME_INTERVAL
+	var key_index := key * KEYFRAME_INTERVAL
+	var start := _cached_index
+	# Fast playback can skip exchanges. Replay from the nearer valid board.
+	if start < key_index or start > index:
 		_cached_owners = _keyframes[key].duplicate()
-		for i in range(key * KEYFRAME_INTERVAL + 1, index + 1):
-			_apply_changes(_cached_owners, frames[i])
+		start = key_index
+	for i in range(start + 1, index + 1):
+		_apply_changes(_cached_owners, frames[i])
 	_cached_index = index
 	return _cached_owners
 
