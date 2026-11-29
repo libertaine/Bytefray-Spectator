@@ -154,11 +154,13 @@ See [audio provenance and the excluded legacy speech assets](docs/AUDIO_ASSETS.m
 | Ctrl+O or File menu | Open a presentation folder; File also reopens the bundled showcase or quits |
 
 The timeline seeks by tick. Playback visits the recorded exchanges in order within
-each tick; it does not simulate new decisions. Short matches (60 ticks or fewer)
-open at 2 ticks/s in Broadcast and longer matches open at 5 ticks/s; direct
-`--perspective=agent_a` launches without `--speed=` judge only by the public tick
-limit. Sound starts with a short opening sequence when playing from tick 0; seek
-or switch skips it.
+each tick; it does not simulate new decisions. Automatic speed is 2 ticks/s up
+to 60 ticks and 5 ticks/s above 60. Broadcast uses the recorded match length,
+and Agent A uses the public tick limit. The Speed menu, speed keys and
+`--speed=` select an explicit rate that carries across perspective switches and
+restarts. Opening or reopening a presentation resets speed to the automatic
+default. Sound starts with a short opening sequence when playing from tick 0;
+seek or switch skips it.
 
 ## Open another exported presentation
 

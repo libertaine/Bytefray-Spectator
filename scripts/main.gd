@@ -120,6 +120,7 @@ var perspective := "broadcast"
 var index := 0
 var playing := false
 var ticks_per_second: float = SPEEDS[DEFAULT_SPEED]
+var _speed_is_explicit := false
 var load_error := ""
 var inspector_open := false
 var slow_mo := false
@@ -226,9 +227,6 @@ func apply_launch_options(options: Dictionary) -> void:
 		seek_tick(int(options["tick"]))
 	if int(options["speed"]) >= 0:
 		set_speed_index(int(options["speed"]))
-	elif options["perspective"] == "agent_a":
-		# load_fixture chose the Broadcast default from the hidden match length.
-		set_speed_index(default_speed_index("agent_a"))
 	set_playing(options["play"])
 
 
@@ -291,8 +289,9 @@ func start_standard_replay() -> void:
 	set_playing(true)
 
 
-func set_speed_index(i: int) -> void:
+func set_speed_index(i: int, explicit: bool = true) -> void:
 	i = clampi(i, 0, SPEEDS.size() - 1)
+	_speed_is_explicit = explicit
 	ticks_per_second = SPEEDS[i]
 	if _speed_button:
 		_speed_button.select(i)
@@ -300,9 +299,7 @@ func set_speed_index(i: int) -> void:
 
 ## Default speed index for the loaded presentation: 2 ticks/s for short matches
 ## (60 ticks or fewer) and 5 ticks/s for longer matches. Broadcast judges by
-## the match's actual length. Agent A was only told the public tick limit, so a
-## view opened directly as Agent A judges by that alone and the speed it shows
-## never reveals how long the match really lasted.
+## the match's actual length. Agent A uses only the public tick limit.
 func default_speed_index(for_perspective: String = "broadcast") -> int:
 	if broadcast == null:
 		return DEFAULT_SPEED
@@ -333,7 +330,7 @@ func load_fixture(dir: String) -> String:
 	if load_error.is_empty():
 		perspective = "broadcast"
 		_perspective_button.select(0)
-		set_speed_index(default_speed_index())
+		set_speed_index(default_speed_index(perspective), false)
 		index = 0
 		_refresh(true)  # also sets the window title for the perspective
 	else:
@@ -416,6 +413,8 @@ func set_perspective(target: String) -> void:
 	var boundary: int = tick if model.is_tick_end(index) else tick - 1
 	perspective = target
 	_perspective_button.select(PERSPECTIVES.find(target))
+	if not _speed_is_explicit:
+		set_speed_index(default_speed_index(perspective), false)
 	index = current_model().index_for_tick_end(boundary)
 	_chip_signature = ""
 	_jumped()  # resume playback from this boundary, paced by this perspective
@@ -1346,6 +1345,7 @@ func _build_ui() -> void:
 	_add_button(controls, "End", jump_to_end)
 	_speed_button = OptionButton.new()
 	_speed_button.focus_mode = Control.FOCUS_NONE
+	_speed_button.allow_reselect = true
 	for speed in SPEEDS:
 		_speed_button.add_item("%d ticks/s" % int(speed))
 	_speed_button.select(DEFAULT_SPEED)
