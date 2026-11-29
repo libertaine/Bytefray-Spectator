@@ -1,17 +1,21 @@
 # Bytefray Spectator
 
-**Experimental / Early Preview — source only.** The official experimental Godot
-companion to [Bytefray](https://github.com/libertaine/Bytefray), a programmable-agent
-arena in which agents compete over a circular memory space.
+**Experimental / Alpha Preview (`0.1.0-alpha.2`).** The official experimental Godot
+companion to [Bytefray](https://github.com/libertaine/Bytefray) (bundled with
+[Bytefray 6.0.0-alpha.2](https://github.com/libertaine/Bytefray/releases/tag/v6.0.0-alpha.2)),
+a programmable-agent arena in which Python agents compete over a circular memory space.
 
 Spectator is a separate, experimental application maintained in its own repository.
 
-Spectator plays verified recorded matches. Watch the circular arena, cell ownership,
-process movement, WRITE attacks and SENSE observations; seek to any recorded tick
-and compare the complete Broadcast with what Agent A was actually delivered.
-It never runs or decides a match during playback.
+Spectator plays verified recorded matches. Watch the circular arena in the
+full-bleed **Arena Broadcast** presentation — with core fortress integrity strips,
+squad status, tactical turning-point callouts, progressive telemetry scrubbing,
+victory ceremony with slow-mo replay, and procedural combat cues — toggle the
+1-key **Technical Inspector** (`I`) for frame-level action detail, or switch to the
+isolated **Agent A** view (`Tab`) to compare complete Broadcast world state against
+what Agent A was actually delivered. It never runs or decides a match during playback.
 
-**Video showcase:** [Watch Bytefray Spectator on YouTube](https://www.youtube.com/watch?v=bWVifa9iEmw).
+**Earlier video showcase (pre-Arena Broadcast preview):** [Watch earlier Bytefray Spectator footage on YouTube](https://www.youtube.com/watch?v=bWVifa9iEmw) *(recorded from an earlier preview before the 0.1.0-alpha.2 Arena Broadcast refresh; an updated 0.1.0-alpha.2 video is planned separately)*.
 
 The bundled showcase runs with **Godot alone: no Bytefray or Python installation
 is needed to watch it**. Generating additional matches/exports requires locally
@@ -24,11 +28,13 @@ tick 477. The seed-427 fixture was selected under a frozen protocol for a readab
 contest; it is an upset, not a representative balance benchmark. Harrier won about
 90% of the development candidate set. Agent source and fixture bytes remain frozen.
 
-![Filled Arcs Broadcast: pressure on the cores at tick 320](docs/filled_arcs/filled_arcs/broadcast-tick-0320.png)
+![Arena Broadcast decisive capture: Harrier vs. Bastion final dual-critical base race and core capture at tick 477](docs/media/alpha2/decisive-capture-showcase.gif)
 
-![Agent A: delivered observations at tick 320](docs/filled_arcs/filled_arcs/agent_a-tick-0320.png)
+*Authentic recorded climax from the bundled seed-427 showcase in Spectator 0.1.0-alpha.2 (ticks 470–477 at 1 tick/s): dual 2/8 critical base race, decisive `B/raider WRITE 250` capture, and victory ceremony.*
 
-![Broadcast: the recorded decisive capture at tick 477](docs/filled_arcs/filled_arcs/broadcast-tick-0477.png)
+![Arena Broadcast at tick 320: Bastion holding at 1/8 core integrity under siege](docs/media/alpha2/arena-broadcast-tick-0320.png)
+
+*Arena Broadcast at tick 320 (native 1280×800): Bastion down to 1/8 core integrity under heavy disruption, showing core fortress strips, squad roster, tactical turning-point feed, and progressive telemetry scrubber.*
 
 ## Watch it
 
@@ -157,6 +163,9 @@ See [audio provenance and the excluded legacy speech assets](docs/AUDIO_ASSETS.m
 | Home / End | Restart / recorded end |
 | G or the Tick box | Go to a tick (Escape leaves the field) |
 | Tab | Switch Broadcast / Agent A |
+| I | Toggle Arena Broadcast / Technical Inspector |
+| V | Toggle Wide / Auto-Focus Broadcast camera |
+| S | Toggle Slow-Mo (0.35x) playback speed |
 | - / + or Speed | Playback speed, in ticks per second |
 | Rendering | Filled Arcs / Classic (mouse after launch, or `--rendering=`) |
 | L | Legend |
