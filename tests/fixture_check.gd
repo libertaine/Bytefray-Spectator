@@ -192,7 +192,7 @@ func _run(main: Node) -> void:
 	for perspective in ["broadcast", "agent_a"]:
 		main.set_perspective(perspective)
 		main.seek_tick(0)
-		main.ticks_per_second = 20.0
+		main.set_speed_index(main.SPEEDS.find(20.0))
 		main.set_playing(true)
 		# Playing from tick 0 starts with the announcer, which holds the match clock.
 		var held := true
@@ -577,7 +577,7 @@ func _check_navigation(main: Node, broadcast_hashes: Dictionary, agent_hashes: D
 			6:
 				main.set_perspective("agent_a" if main.perspective == "broadcast" else "broadcast")
 			7:
-				main.ticks_per_second = main.SPEEDS[rng.randi_range(0, main.SPEEDS.size() - 1)]
+				main.set_speed_index(rng.randi_range(0, main.SPEEDS.size() - 1))
 				main.set_playing(true)
 				for k in rng.randi_range(1, 12):
 					main._process(1.0 / 30.0)
@@ -585,7 +585,7 @@ func _check_navigation(main: Node, broadcast_hashes: Dictionary, agent_hashes: D
 			8:
 				main._timeline.value = rng.randi_range(0, int(main._timeline.max_value))
 			9:
-				main.ticks_per_second = main.SPEEDS[rng.randi_range(0, 3)]
+				main.set_speed_index(rng.randi_range(0, 3))
 				main.set_playing(true)
 				for k in rng.randi_range(1, 8):
 					main._process(1.0 / 60.0)
@@ -619,7 +619,7 @@ func _check_switch_while_playing(main: Node) -> void:
 			main.set_perspective(source)
 			main.index = a
 			main._refresh()
-			main.ticks_per_second = 1.0
+			main.set_speed_index(main.SPEEDS.find(1.0))
 			main.set_playing(true)
 			main._process(0.0)
 			main.set_perspective(target)
@@ -647,7 +647,7 @@ func _check_playback_order(main: Node, tick: int) -> void:
 		var model = main.current_model()
 		var start: int = model.index_for_tick_end(tick)
 		var end: int = model.index_for_tick_end(tick + 2)
-		main.ticks_per_second = 1.0
+		main.set_speed_index(main.SPEEDS.find(1.0))
 		main.set_playing(true)
 		var visited: Array = [main.index]
 		var guard := 0
