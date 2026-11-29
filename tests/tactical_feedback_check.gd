@@ -155,9 +155,8 @@ func _check_real_key_tab(main: Node, s202_dir: String) -> void:
 	main.set_perspective("broadcast")
 
 
-## Report §5.3: a view opened directly as Agent A must not choose its default
-## speed from the Broadcast match length, which Agent A was never delivered.
 ## All of these matches share the public tick limit 1000 but last 2 to 1000 ticks.
+## Check that automatic speed follows the active perspective on every entry.
 func _check_launch_speed_isolation(main: Node, matches: Dictionary) -> void:
 	var cases := {
 		"showcase": "res://fixtures/showcase/presentation",
@@ -190,6 +189,15 @@ func _check_launch_speed_isolation(main: Node, matches: Dictionary) -> void:
 		main.load_fixture(dir)
 		main.apply_launch_options(main.launch_options(PackedStringArray(["--perspective=broadcast"])))
 		check(is_equal_approx(main.ticks_per_second, broadcast_default), "%s Broadcast launch without --speed keeps the adaptive default" % label)
+		for transition in 2:
+			_press(main, KEY_TAB)
+			_check_speed(main, "agent_a", 5.0, "%s Tab into Agent A %d" % [label, transition])
+			_press(main, KEY_HOME)
+			_check_speed(main, "agent_a", 5.0, "%s restart %d" % [label, transition])
+			main.start_standard_replay()
+			_check_speed(main, "agent_a", 5.0, "%s replay %d" % [label, transition])
+			_press(main, KEY_TAB)
+			_check_speed(main, "broadcast", broadcast_default, "%s Tab back to Broadcast %d" % [label, transition])
 	var distinct_durations := {}
 	for label in durations:
 		distinct_durations[durations[label]] = true
@@ -213,19 +221,56 @@ func _check_launch_speed_isolation(main: Node, matches: Dictionary) -> void:
 	var expected_bcast_idx: int = main.SHORT_MATCH_SPEED if has_s202 else main.DEFAULT_SPEED
 	check(main.default_speed_index() == expected_bcast_idx and main.default_speed_index("broadcast") == expected_bcast_idx, "Broadcast default still follows the actual match length")
 
-	# Tab after a Broadcast start keeps the speed already chosen (the viewer saw
-	# the Broadcast length there); Tab after a direct Agent A start keeps 5 tps.
-	var tab_event := InputEventKey.new()
-	tab_event.keycode = KEY_TAB
-	tab_event.pressed = true
-	main.load_fixture(sample_case)
-	var start_speed: float = main.ticks_per_second
-	main._unhandled_input(tab_event)
-	check(main.perspective == "agent_a" and is_equal_approx(main.ticks_per_second, start_speed), "Tab from Broadcast does not change speed")
-	main.load_fixture(sample_case)
+	_check_explicit_speed(main, sample_case, main.SPEEDS[expected_bcast_idx])
+
+
+func _check_speed(main: Node, view: String, speed: float, context: String) -> void:
+	check(main.perspective == view and is_equal_approx(main.ticks_per_second, speed), "%s uses %s at %.1f tps (got %s at %.1f)" % [context, view, speed, main.perspective, main.ticks_per_second])
+	check(main._speed_button.get_item_text(main._speed_button.selected) == "%d ticks/s" % int(speed), "%s selector shows %.1f tps" % [context, speed])
+
+
+func _check_explicit_speed(main: Node, dir: String, broadcast_default: float) -> void:
+	main.load_fixture(dir)
+	main.apply_launch_options(main.launch_options(PackedStringArray(["--speed=10"])))
+	_press(main, KEY_TAB)
+	main.start_standard_replay()
+	_check_speed(main, "agent_a", 10.0, "Broadcast CLI override survives switch and replay")
+	_press(main, KEY_MINUS)
+	_check_speed(main, "agent_a", 5.0, "Agent A keyboard selection")
+	_press(main, KEY_TAB)
+	_check_speed(main, "broadcast", 5.0, "Agent A keyboard selection survives switch")
+
+	check(main.open_presentation(dir) == "", "reopen presentation after explicit speed")
+	_check_speed(main, "broadcast", broadcast_default, "reopen restores automatic Broadcast")
+	main._perspective_button.item_selected.emit(1)
+	_check_speed(main, "agent_a", 5.0, "perspective selector applies automatic Agent A speed after reopen")
+	main._speed_button.get_popup().index_pressed.emit(main.SPEEDS.find(20.0))
+	main._perspective_button.item_selected.emit(0)
+	_check_speed(main, "broadcast", 20.0, "Agent A dropdown selection survives switch")
+	main.restart()
+	_check_speed(main, "broadcast", 20.0, "explicit dropdown speed survives restart")
+	main.ticks_per_second = 1.0
+	_press(main, KEY_TAB)
+	_check_speed(main, "agent_a", 1.0, "programmatically selected rate survives switch")
+
+	main.load_fixture(dir)
 	main.apply_launch_options(main.launch_options(PackedStringArray(["--perspective=agent_a"])))
-	main._unhandled_input(tab_event)
-	check(main.perspective == "broadcast" and is_equal_approx(main.ticks_per_second, 5.0), "Tab from a direct Agent A launch does not change speed")
+	_press(main, KEY_TAB)
+	_check_speed(main, "broadcast", broadcast_default, "Tab from direct Agent A restores automatic Broadcast")
+	# Choosing the already displayed default is still an explicit choice.
+	main._speed_button.get_popup().index_pressed.emit(main.SPEEDS.find(broadcast_default))
+	main.tick_limit = 60 if broadcast_default == 5.0 else 61
+	_press(main, KEY_TAB)
+	_check_speed(main, "agent_a", broadcast_default, "reselecting the displayed rate holds it across the switch")
+
+	main.load_fixture(dir)
+	main.set_sound_enabled(false)
+	_press(main, KEY_TAB)
+	main.start_standard_replay()
+	main._process(0.2)
+	check(main.current_tick() == 1 and main.current_model().is_tick_end(main.index), "Agent A plays one full tick in 0.2 seconds at the displayed automatic rate")
+	main.set_playing(false)
+	main.set_sound_enabled(true)
 
 
 func _verify_match(main: Node, label: String) -> Dictionary:

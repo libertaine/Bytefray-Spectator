@@ -14,6 +14,15 @@ extends Control
 ## agent perspective cannot be positioned by hidden opponent activity. The agent
 ## perspective shows only the public tick limit, never when the match ends.
 ##
+## Each perspective starts from its own file. An Agent A start (launch option
+## or load_fixture(dir, "agent_a")) verifies and parses manifest.json and
+## agent_a.json only; broadcast.json is checked for presence and size without
+## being read. Broadcast's file is read, verified, parsed and prepared on its
+## first use (the first switch into Broadcast, or --check), on demand and never
+## in the background, so nothing Agent A's start does or waits for depends on
+## the hidden match. A Broadcast file that fails verification then rejects the
+## whole presentation, exactly as it would have when opened in Broadcast.
+##
 ## Playback gives every recorded frame of a tick an equal, in-order share of
 ## that tick's time, so at slow speeds each action of a tick appears in turn.
 ## (At faster speeds a display frame can span several recorded frames; the
@@ -119,7 +128,13 @@ var agent: AgentModel
 var perspective := "broadcast"
 var index := 0
 var playing := false
-var ticks_per_second: float = SPEEDS[DEFAULT_SPEED]
+var ticks_per_second: float = SPEEDS[DEFAULT_SPEED]:
+	set(value):
+		ticks_per_second = value
+		_speed_is_explicit = true
+		if _speed_button:
+			_speed_button.select(SPEEDS.find(value))
+var _speed_is_explicit := false
 var load_error := ""
 var inspector_open := false
 var slow_mo := false
@@ -129,6 +144,7 @@ var _play_progress := 0.0  # ticks elapsed since that boundary, in [0, 1)
 var _play_index := -1  # index playback last set (anything else means a seek)
 var _syncing_slider := false
 var _sound_paused_at: Array = []  # [perspective, index] where playback paused the sound
+var _stall_left := 0.0  # seconds spent preparing Broadcast during playback, not yet excluded from playback time
 var _intro_left := 0.0  # seconds of the opening sequence still to play (0 = none)
 var _intro_total := 0.0
 var _last_tension := 0.0
@@ -172,13 +188,17 @@ func _ready() -> void:
 	_build_ui()
 	get_window().files_dropped.connect(_on_files_dropped)
 	var options := launch_options(OS.get_cmdline_user_args())
-	var error := load_fixture(options["fixture"])
+	# Start in the requested perspective, so an Agent A start never prepares Broadcast.
+	var error := load_fixture(options["fixture"], options["perspective"])
 	if error.is_empty():
 		apply_launch_options(options)
 	if options["check"]:
 		# Installation check (also for exported builds, which carry no test
 		# scripts): report whether the presentation verifies (exit 1 if not)
-		# and whether the packaged cue bank verifies (exit 2 if not).
+		# and whether the packaged cue bank verifies (exit 2 if not). Every
+		# file is verified, whichever perspective was requested.
+		if error.is_empty():
+			error = prepare_broadcast()
 		if error.is_empty():
 			print("PRESENTATION OK: %s, %d broadcast frames, %d Agent A frames, manifest version %d" % [
 				_match_title(), broadcast.frame_count(), agent.frame_count(), FixtureLoader.manifest_version(manifest),
@@ -226,9 +246,6 @@ func apply_launch_options(options: Dictionary) -> void:
 		seek_tick(int(options["tick"]))
 	if int(options["speed"]) >= 0:
 		set_speed_index(int(options["speed"]))
-	elif options["perspective"] == "agent_a":
-		# load_fixture chose the Broadcast default from the hidden match length.
-		set_speed_index(default_speed_index("agent_a"))
 	set_playing(options["play"])
 
 
@@ -291,26 +308,36 @@ func start_standard_replay() -> void:
 	set_playing(true)
 
 
-func set_speed_index(i: int) -> void:
+func set_speed_index(i: int, explicit: bool = true) -> void:
 	i = clampi(i, 0, SPEEDS.size() - 1)
 	ticks_per_second = SPEEDS[i]
-	if _speed_button:
-		_speed_button.select(i)
+	_speed_is_explicit = explicit
 
 
 ## Default speed index for the loaded presentation: 2 ticks/s for short matches
 ## (60 ticks or fewer) and 5 ticks/s for longer matches. Broadcast judges by
-## the match's actual length. Agent A was only told the public tick limit, so a
-## view opened directly as Agent A judges by that alone and the speed it shows
-## never reveals how long the match really lasted.
+## the match's actual length. Agent A uses only the public tick limit, so it
+## never needs Broadcast's file. Without the perspective's model (nothing
+## loaded, or Broadcast not yet prepared) it is the standard 5 ticks/s.
 func default_speed_index(for_perspective: String = "broadcast") -> int:
-	if broadcast == null:
-		return DEFAULT_SPEED
-	var ticks: int = tick_limit if for_perspective == "agent_a" else broadcast.max_tick
+	var ticks: int
+	if for_perspective == "agent_a":
+		if agent == null:
+			return DEFAULT_SPEED
+		ticks = tick_limit
+	else:
+		if broadcast == null:
+			return DEFAULT_SPEED
+		ticks = broadcast.max_tick
 	return SHORT_MATCH_SPEED if ticks <= SHORT_MATCH_MAX_TICKS else DEFAULT_SPEED
 
 
-func load_fixture(dir: String) -> String:
+## Opens a presentation from its start, paused, in `target_perspective`
+## (Broadcast unless Agent A is asked for). An Agent A start leaves
+## Broadcast's file unread until Broadcast is first shown.
+func load_fixture(dir: String, target_perspective: String = "broadcast") -> String:
+	if not PERSPECTIVES.has(target_perspective):
+		target_perspective = "broadcast"
 	playing = false
 	slow_mo = false
 	if _slow_mo_button:
@@ -322,32 +349,89 @@ func load_fixture(dir: String) -> String:
 	telemetry = null
 	agent = null
 	manifest = {}
+	_stall_left = 0.0
 	_chip_signature = ""
 	_story_timeline.clear_state()
 	_jumped()
 	fixture_dir = dir if dir.begins_with("res://") or dir.begins_with("user://") else dir.replace("\\", "/")
-	load_error = _load(fixture_dir)
-	for control in _controls:
-		control.set("disabled", not load_error.is_empty())
-	_jump.editable = load_error.is_empty()
+	load_error = _load(fixture_dir, target_perspective)
+	_set_controls_enabled(load_error.is_empty())
 	if load_error.is_empty():
-		perspective = "broadcast"
-		_perspective_button.select(0)
-		set_speed_index(default_speed_index())
+		perspective = target_perspective
+		_perspective_button.select(PERSPECTIVES.find(perspective))
+		set_speed_index(default_speed_index(perspective), false)
 		index = 0
 		_refresh(true)  # also sets the window title for the perspective
 	else:
-		_ring.clear()
-		_hud.clear_state()
-		_clear_chips()
-		_victory_bar.visible = false
-		_title.text = "Fixture rejected"
-		_position_label.text = ""
-		_caption.text = load_error
-		_side.text = ""
-		_footer.text = "Nothing is shown from an unverified fixture."
-		get_window().title = "Bytefray Spectator - presentation rejected"
+		_show_rejected()
 	return load_error
+
+
+func _set_controls_enabled(enabled: bool) -> void:
+	for control in _controls:
+		control.set("disabled", not enabled)
+	_jump.editable = enabled
+
+
+func _show_rejected() -> void:
+	_ring.clear()
+	_hud.clear_state()
+	_clear_chips()
+	_victory_bar.visible = false
+	_title.text = "Fixture rejected"
+	_position_label.text = ""
+	_caption.text = load_error
+	_side.text = ""
+	_footer.text = "Nothing is shown from an unverified fixture."
+	get_window().title = "Bytefray Spectator - presentation rejected"
+
+
+## A Broadcast file that fails verification when it is first prepared rejects
+## the presentation as opening it would: nothing from it is kept or shown.
+func _reject(error: String) -> void:
+	load_error = error
+	playing = false
+	if _play_button:
+		_play_button.text = "Play"
+	set_slow_mo(false)
+	_jumped()
+	broadcast = null
+	effects = null
+	telemetry = null
+	agent = null
+	manifest = {}
+	_stall_left = 0.0
+	_chip_signature = ""
+	_story_timeline.clear_state()
+	_set_controls_enabled(false)
+	_show_rejected()
+
+
+## Reads, verifies, parses and prepares Broadcast's file if this presentation
+## has not yet done so: on the first switch into Broadcast after an Agent A
+## start, or for --check. It runs only when asked, never in the background,
+## and its models stay prepared until another presentation is opened. If the
+## file fails verification, the presentation is rejected. Returns the error,
+## or "" when Broadcast is ready.
+func prepare_broadcast() -> String:
+	if not load_error.is_empty() or broadcast != null:
+		return load_error
+	var started := Time.get_ticks_usec()
+	var b := FixtureLoader.load_presentation(fixture_dir, manifest, "broadcast")
+	if b.has("error"):
+		_reject(b["error"])
+		return load_error
+	_build_broadcast(b["document"])
+	if playing:
+		# Preparing is not playback time: _process leaves it out.
+		_stall_left += float(Time.get_ticks_usec() - started) / 1000000.0
+	return ""
+
+
+func _build_broadcast(document: Dictionary) -> void:
+	broadcast = BroadcastModel.new(document)
+	effects = BroadcastEffects.new(broadcast)
+	telemetry = BroadcastTelemetry.new(broadcast, effects)
 
 
 ## Opens a presentation chosen by the user (File menu, drop or a test) the same
@@ -374,12 +458,17 @@ func _window_title() -> String:
 	return "Bytefray Spectator - %s" % _match_title()
 
 
-func _load(dir: String) -> String:
+func _load(dir: String, target_perspective: String) -> String:
 	var loaded := FixtureLoader.load_manifest(dir)
 	if loaded.has("error"):
 		return loaded["error"]
 	var candidate: Dictionary = loaded["manifest"]
-	var b := FixtureLoader.load_presentation(dir, candidate, "broadcast")
+	# An Agent A start checks Broadcast's entry, presence and size without
+	# reading the file; prepare_broadcast() reads it when Broadcast is shown.
+	var b: Dictionary = (
+		FixtureLoader.load_presentation(dir, candidate, "broadcast") if target_perspective == "broadcast"
+		else FixtureLoader.check_presentation_entry(dir, candidate, "broadcast")
+	)
 	if b.has("error"):
 		return b["error"]
 	var a := FixtureLoader.load_presentation(dir, candidate, "agent_a")
@@ -388,9 +477,8 @@ func _load(dir: String) -> String:
 	manifest = candidate
 	tick_limit = int(candidate["match"]["tick_limit"])
 	sense_half_width = int(BroadcastEffects.SENSE_HALF_WIDTH.get(String(candidate["match"]["ruleset_id"]), -1))
-	broadcast = BroadcastModel.new(b["document"])
-	effects = BroadcastEffects.new(broadcast)
-	telemetry = BroadcastTelemetry.new(broadcast, effects)
+	if b.has("document"):
+		_build_broadcast(b["document"])
 	agent = AgentModel.new(a["document"])
 	return ""
 
@@ -410,12 +498,16 @@ func current_tick() -> int:
 func set_perspective(target: String) -> void:
 	if not load_error.is_empty() or target == perspective or not PERSPECTIVES.has(target):
 		return
+	if target == "broadcast" and not prepare_broadcast().is_empty():
+		return  # Broadcast's file failed verification: the presentation is rejected
 	var model = current_model()
 	# Land on the other model's last completed tick boundary at or before here.
 	var tick: int = model.tick_of(index)
 	var boundary: int = tick if model.is_tick_end(index) else tick - 1
 	perspective = target
 	_perspective_button.select(PERSPECTIVES.find(target))
+	if not _speed_is_explicit:
+		set_speed_index(default_speed_index(perspective), false)
 	index = current_model().index_for_tick_end(boundary)
 	_chip_signature = ""
 	_jumped()  # resume playback from this boundary, paced by this perspective
@@ -556,6 +648,11 @@ func _sync_play_position() -> void:
 
 
 func _process(delta: float) -> void:
+	if _stall_left > 0.0:
+		# Time spent preparing Broadcast on its first entry is not playback time.
+		var absorbed := minf(delta, _stall_left)
+		_stall_left -= absorbed
+		delta -= absorbed
 	if not playing:
 		return
 	var model = current_model()
@@ -1346,6 +1443,7 @@ func _build_ui() -> void:
 	_add_button(controls, "End", jump_to_end)
 	_speed_button = OptionButton.new()
 	_speed_button.focus_mode = Control.FOCUS_NONE
+	_speed_button.allow_reselect = true
 	for speed in SPEEDS:
 		_speed_button.add_item("%d ticks/s" % int(speed))
 	_speed_button.select(DEFAULT_SPEED)

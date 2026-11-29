@@ -20,6 +20,7 @@ This changelog records notable user- and developer-visible changes to Bytefray S
 
 ### Fixed
 
+- A direct `--perspective=agent_a` start, and a reload into Agent A, no longer read, verify, parse or prepare `broadcast.json`, so Agent A's start no longer takes longer for a longer hidden match. Broadcast's file is checked for presence and size at start, then read, verified and prepared on the first switch into Broadcast or by `--check`; a file that fails verification then rejects the presentation. Preparing it during playback does not advance the playhead. Covered by `tests/agent_a_startup_check.gd`.
 - `Tab` now switches reliably between Broadcast and Agent A on every key press without parking focus in playback buttons or the jump-to-tick field (`_jump` uses `FOCUS_CLICK`; playback controls use `FOCUS_NONE`; `G` and clicks still focus the jump field and `Escape`/`Tab` release it).
 
 ### Compatibility

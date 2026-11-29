@@ -3,7 +3,9 @@ extends RefCounted
 ##
 ## Each presentation file is read once; its size and SHA-256 are checked
 ## against manifest.json before the same bytes are parsed, so the viewer never
-## renders a file the manifest does not vouch for.
+## renders a file the manifest does not vouch for. A file can also be checked
+## without being read (check_presentation_entry), so a perspective that does
+## not show a file never depends on its contents.
 ##
 ## Manifest versions are handled explicitly, never by guessing:
 ## * version 1 - Spectator's own pinned prototype exporter
@@ -125,7 +127,13 @@ static func sha256_hex(bytes: PackedByteArray) -> String:
 	return context.finish().hex_encode()
 
 
-static func load_presentation(dir: String, manifest: Dictionary, key: String) -> Dictionary:
+## Checks a presentation's manifest entry and that its file is present with
+## the listed size, without reading the file. A file on disk is not even
+## opened (its size comes from the file system); a bundled res:// file is
+## opened only for its length. Nothing here depends on the file's contents,
+## so an Agent A start can check Broadcast's file this way and reveal nothing
+## about the hidden match (see main.gd prepare_broadcast()).
+static func check_presentation_entry(dir: String, manifest: Dictionary, key: String) -> Dictionary:
 	if not SCHEMAS.has(key):
 		return {"error": "unknown presentation %s" % key}
 	var presentation: Variant = manifest.get("presentation", {})
@@ -143,7 +151,26 @@ static func load_presentation(dir: String, manifest: Dictionary, key: String) ->
 	var path := dir.path_join(name)
 	if not FileAccess.file_exists(path):
 		return {"error": "%s is missing" % name}
-	var bytes := FileAccess.get_file_as_bytes(path)
+	if _file_size(path) != int(entry.get("bytes", -1)):
+		return {"error": "%s size does not match the manifest" % name}
+	return {"path": path, "name": name, "entry": entry}
+
+
+static func _file_size(path: String) -> int:
+	if path.begins_with("res://"):
+		# Exported builds pack res:// files, which have no size on disk.
+		var file := FileAccess.open(path, FileAccess.READ)
+		return file.get_length() if file else -1
+	return FileAccess.get_size(path)
+
+
+static func load_presentation(dir: String, manifest: Dictionary, key: String) -> Dictionary:
+	var checked := check_presentation_entry(dir, manifest, key)
+	if checked.has("error"):
+		return checked
+	var name: String = checked["name"]
+	var entry: Dictionary = checked["entry"]
+	var bytes := FileAccess.get_file_as_bytes(checked["path"])
 	if bytes.size() != int(entry.get("bytes", -1)):
 		return {"error": "%s size does not match the manifest" % name}
 	if sha256_hex(bytes) != String(entry.get("sha256", "")):

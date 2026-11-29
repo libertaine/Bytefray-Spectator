@@ -128,6 +128,17 @@ Agent A never displays the winner or passive match-length label. Seeking to the 
 or exhausting its record reveals the record boundary; that navigation limitation
 is disclosed, rather than treated as a live competitive-agent interface.
 
+Each perspective starts from its own file. A `--perspective=agent_a` start reads,
+verifies and parses only `manifest.json` and `agent_a.json`, and checks that
+`broadcast.json` is present at its listed size without reading it, so starting
+Agent A takes no longer for a longer hidden match. Broadcast's file is read,
+verified and prepared the first time Broadcast is shown (the first `Tab` or
+perspective-menu switch) or by `--check`, and is then kept for that
+presentation. If it fails verification at that point, the whole presentation is
+rejected, as it would be when opened in Broadcast. The time to open Broadcast
+itself depends on the match it shows. Agent A's own record still has the length
+Agent A was delivered.
+
 Procedural effects accompany recorded actions, including tactical cues for `READ`
 discoveries, contact reacquisition and core recovery. Tactical turning points also
 appear in the caption bar and side panel (Broadcast shows recorded match events;
@@ -154,11 +165,13 @@ See [audio provenance and the excluded legacy speech assets](docs/AUDIO_ASSETS.m
 | Ctrl+O or File menu | Open a presentation folder; File also reopens the bundled showcase or quits |
 
 The timeline seeks by tick. Playback visits the recorded exchanges in order within
-each tick; it does not simulate new decisions. Short matches (60 ticks or fewer)
-open at 2 ticks/s in Broadcast and longer matches open at 5 ticks/s; direct
-`--perspective=agent_a` launches without `--speed=` judge only by the public tick
-limit. Sound starts with a short opening sequence when playing from tick 0; seek
-or switch skips it.
+each tick; it does not simulate new decisions. Automatic speed is 2 ticks/s up
+to 60 ticks and 5 ticks/s above 60. Broadcast uses the recorded match length,
+and Agent A uses the public tick limit. The Speed menu, speed keys and
+`--speed=` select an explicit rate that carries across perspective switches and
+restarts. Opening or reopening a presentation resets speed to the automatic
+default. Sound starts with a short opening sequence when playing from tick 0;
+seek or switch skips it.
 
 ## Open another exported presentation
 
@@ -178,8 +191,9 @@ Viewer options, all passed after `--`:
 - `--speed=1|2|5|10|20|60|200` (ticks per second)
 - `--rendering=filled_arcs|classic`
 - `--play`
-- `--check`: report whether the presentation and cue bank verify, then exit (0 = both
-  verify, 1 = presentation rejected, 2 = cue bank failed)
+- `--check`: report whether the presentation (both perspectives' files, whichever
+  `--perspective` is given) and the cue bank verify, then exit (0 = both verify,
+  1 = presentation rejected, 2 = cue bank failed)
 
 The launcher takes the same choices as `-Perspective`, `-Tick`, `-Speed`,
 `-Rendering` and `-Play`.
@@ -300,7 +314,7 @@ are explained in [historical provenance](docs/HISTORY_PROVENANCE.md).
 | `exporter/capture_v6_viewer.py` | Renders Bytefray's own V6 sensing viewer for same-match comparison (needs the pinned source and pygame) |
 | `exporter/make_arcade_cues.py` | Generates and checks the cue bank; `--name <agent>` adds a motif for a new agent's name |
 | `exporter/tests/` | pytest suite; `agents/` holds test-only opponents |
-| `tests/*.gd` | Godot checks: smoke, fixture, presentation handling (`presentation_check.gd`), memory ring (headless and native pixels), sound and tactical feedback (`tactical_feedback_check.gd`). The tools are `acceptance_dump.gd` (what the viewer shows, for comparison with Bytefray's records), `capture_frames.gd` and `record_frames.gd` (fixed 1280x800 screenshots and frame recordings; need a real renderer), `render_announcer.gd` (renders the cues to WAV) and `agent_view_trace.gd` (records what the Agent A view shows) |
+| `tests/*.gd` | Godot checks: smoke, fixture, presentation handling (`presentation_check.gd`), Agent A startup isolation (`agent_a_startup_check.gd`), memory ring (headless and native pixels), sound and tactical feedback (`tactical_feedback_check.gd`). The tools are `acceptance_dump.gd` (what the viewer shows, for comparison with Bytefray's records), `capture_frames.gd` and `record_frames.gd` (fixed 1280x800 screenshots and frame recordings; need a real renderer), `render_announcer.gd` (renders the cues to WAV) and `agent_view_trace.gd` (records what the Agent A view shows) |
 | `launch_showcase.ps1` | Opens the showcase with a chosen perspective, tick, speed, rendering and play state |
 | `docs/` | Phase records and evidence |
 
