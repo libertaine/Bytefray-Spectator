@@ -119,7 +119,12 @@ var agent: AgentModel
 var perspective := "broadcast"
 var index := 0
 var playing := false
-var ticks_per_second: float = SPEEDS[DEFAULT_SPEED]
+var ticks_per_second: float = SPEEDS[DEFAULT_SPEED]:
+	set(value):
+		ticks_per_second = value
+		_speed_is_explicit = true
+		if _speed_button:
+			_speed_button.select(SPEEDS.find(value))
 var _speed_is_explicit := false
 var load_error := ""
 var inspector_open := false
@@ -291,10 +296,8 @@ func start_standard_replay() -> void:
 
 func set_speed_index(i: int, explicit: bool = true) -> void:
 	i = clampi(i, 0, SPEEDS.size() - 1)
-	_speed_is_explicit = explicit
 	ticks_per_second = SPEEDS[i]
-	if _speed_button:
-		_speed_button.select(i)
+	_speed_is_explicit = explicit
 
 
 ## Default speed index for the loaded presentation: 2 ticks/s for short matches

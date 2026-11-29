@@ -249,6 +249,9 @@ func _check_explicit_speed(main: Node, dir: String, broadcast_default: float) ->
 	_check_speed(main, "broadcast", 20.0, "Agent A dropdown selection survives switch")
 	main.restart()
 	_check_speed(main, "broadcast", 20.0, "explicit dropdown speed survives restart")
+	main.ticks_per_second = 1.0
+	_press(main, KEY_TAB)
+	_check_speed(main, "agent_a", 1.0, "programmatically selected rate survives switch")
 
 	main.load_fixture(dir)
 	main.apply_launch_options(main.launch_options(PackedStringArray(["--perspective=agent_a"])))
