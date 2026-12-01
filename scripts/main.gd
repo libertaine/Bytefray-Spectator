@@ -400,6 +400,7 @@ func _show_rejected() -> void:
 	_side.text = ""
 	_footer.text = "Nothing is shown from an unverified fixture."
 	get_window().title = "Bytefray Spectator - presentation rejected"
+	_sync_roster_help()
 
 
 ## A Broadcast file that fails verification when it is first prepared rejects

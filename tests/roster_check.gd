@@ -373,6 +373,8 @@ func _check_viewer(main: Node) -> void:
 	main.set_perspective("broadcast")
 	check(ring._roster_pin == "" and ring._roster_hover == "" and ring._roster_highlight().is_empty(), "returning to Broadcast restores neither pin nor pointer")
 	check(main._roster_help.visible, "the Squad Roster help returns with Broadcast")
+	check(main.load_fixture("res://fixtures/no-such-presentation") != "" and main._help.visible and not main._roster_help.visible, "a rejected presentation shows no Squad Roster help")
+	check(main.load_fixture(SHOWCASE) == "" and main._roster_help.visible, "the Squad Roster help returns with the next presentation")
 	_press(main, KEY_H)
 	check(not main._help.visible and not main._roster_help.visible, "H hides both help panels")
 
