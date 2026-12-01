@@ -115,6 +115,20 @@ or fewer) open at 2 ticks/s; longer matches open at 5 ticks/s. Effects fade
 over 3 ticks; any seek redraws them from the record. Sounds play only
 while playing; a seek never replays them. Playing from tick 0
 starts with the opening cue; from a later tick it is skipped."""
+# Shown beside the keyboard help in Broadcast only, where the Squad Roster is
+# drawn; the keyboard help itself is the same in both perspectives. Static: it
+# names no match or process.
+const ROSTER_HELP := """Squad Roster (Broadcast wing cards): every process of each entrant
+  Heading                Number of processes; N ACTIVE = acting this tick
+  Row                    Activity trail (last 3 ticks), process @cell, verb
+  RECOVERING             Retook one of its own core cells (row tinted mint)
+  BREACHING              Took a cell of the opponent's core (row tinted red)
+  ATTACKING              Took an opponent's cell, or hit an opponent process
+  CLAIMING               Took an unowned cell
+  Other verbs            The latest recorded WRITE, READ, SENSE or MOVE
+  Point at a row         Marks that process on the ring in gold
+  Click a row            Pins the mark (click the row again to remove it)
+  +N MORE                Names the processes a very large squad cannot fit"""
 
 var manifest: Dictionary = {}
 var tick_limit := 0
@@ -170,6 +184,7 @@ var _side: RichTextLabel
 var _hint: Label
 var _footer: Label
 var _help: PanelContainer
+var _roster_help: PanelContainer
 var _play_button: Button
 var _perspective_button: OptionButton
 var _rendering_button: OptionButton
@@ -352,6 +367,7 @@ func load_fixture(dir: String, target_perspective: String = "broadcast") -> Stri
 	_stall_left = 0.0
 	_chip_signature = ""
 	_story_timeline.clear_state()
+	_ring.reset_roster_view()
 	_jumped()
 	fixture_dir = dir if dir.begins_with("res://") or dir.begins_with("user://") else dir.replace("\\", "/")
 	load_error = _load(fixture_dir, target_perspective)
@@ -781,6 +797,7 @@ func _refresh(snap_camera: bool = false) -> void:
 	var phase: String = PHASE_NAMES[int(state["phase"])]
 	_legend.set_perspective(perspective)
 	_floating_legend.set_perspective(perspective)
+	_sync_roster_help()
 	var intro_pct := 0.0
 	if _intro_left > 0.0 and _intro_total > 0.0:
 		intro_pct = clampf(1.0 - _intro_left / _intro_total, 0.01, 0.99)
@@ -854,6 +871,15 @@ func _refresh(snap_camera: bool = false) -> void:
 		int(match_info["arena_size"]), int(match_info["seed"]),
 	]
 	_update_victory_overlay()
+
+
+## The Squad Roster help accompanies the keyboard help in Broadcast only,
+## beside it.
+func _sync_roster_help() -> void:
+	var show := _help.visible and perspective == "broadcast" and load_error.is_empty()
+	if show:
+		_roster_help.position = Vector2(_help.position.x + _help.size.x + 8.0, _help.position.y).floor()
+	_roster_help.visible = show
 
 
 func _update_ambient_bed(tick: int) -> void:
@@ -1549,6 +1575,16 @@ func _build_ui() -> void:
 	_help.add_child(help_text)
 	add_child(_help)
 	_help.resized.connect(func() -> void: _help.position = ((size - _help.size) / 2.0).floor())
+
+	# Squad Roster help, beside the keyboard help in Broadcast.
+	_roster_help = PanelContainer.new()
+	_roster_help.visible = false
+	var roster_text := Label.new()
+	roster_text.text = ROSTER_HELP
+	roster_text.add_theme_font_size_override("font_size", 14)
+	_roster_help.add_child(roster_text)
+	add_child(_roster_help)
+	_help.visibility_changed.connect(_sync_roster_help)
 
 
 static func _shortcut(keycode: Key) -> Shortcut:

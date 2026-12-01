@@ -1,6 +1,6 @@
 extends RefCounted
 ## Broadcast-only derived narrative telemetry, competitor identities, momentum,
-## tension curves, live process status, and post-match summary.
+## tension curves, the process roster, and post-match summary.
 ##
 ## Strictly isolated to the Broadcast perspective: Agent A never instantiates
 ## or queries this class. Every query is a pure function of `index` and reads
@@ -396,7 +396,7 @@ func snapshot(index: int, state: Dictionary, shown: Dictionary, cores: Array) ->
 	var tens := _compute_tension(core_counts, dis_counts, has_contact, has_core_find, (state["alive"] as Array).size() < e_count)
 
 	var phase_info := _classify_phase(tick, at_end, cores, has_deploy, has_contact, has_core_find, has_disruption_recent)
-	var processes := _build_process_roster(state, shown)
+	var processes := _build_process_roster(state)
 	var callout := _build_callout(index, tick, at_end, shown, tp_end)
 	var contested := _contested_cores(cores, recent_core_found_owners)
 	var focus := _compute_focus(shown, cores, at_end)
@@ -466,22 +466,12 @@ static func _draw_reason(reason: String) -> String:
 			return "MATCH DRAW"
 
 
-func _build_process_roster(state: Dictionary, shown: Dictionary) -> Array:
+## One entry per recorded process anchor, in anchor order. What each process
+## is doing is derived from the recorded actions by the Squad Roster
+## (ArenaRenderer.roster_activity), not here.
+func _build_process_roster(state: Dictionary) -> Array:
 	var alive: Array = state["alive"]
 	var disrupted: Array = state["disrupted"]
-	var active_kind := {}  # "actor/proc" -> highest priority action kind at age 0
-	for action in shown.get("actions", []):
-		if int(action["age"]) != 0 or action["outcome"] == "refused":
-			continue
-		var key := "%s/%s" % [action["actor"], action["process"]]
-		var kind := String(action["kind"])
-		if kind == "write" or not active_kind.has(key):
-			active_kind[key] = kind
-	for sense in shown.get("senses", []):
-		if int(sense["age"]) == 0:
-			var key := "%s/%s" % [sense["actor"], sense["process"]]
-			if not active_kind.has(key):
-				active_kind[key] = "sense"
 	var out: Array = []
 	for anchor in state["anchors"]:
 		var actor := String(anchor[0])
@@ -490,29 +480,12 @@ func _build_process_roster(state: Dictionary, shown: Dictionary) -> Array:
 		var e := int(_model.entrant_index.get(actor, 0))
 		var is_alive := alive.has(actor)
 		var is_dis := disrupted.any(func(d: Array) -> bool: return d[0] == actor and d[1] == proc)
-		var key := "%s/%s" % [actor, proc]
-		var status := "ready"
-		if not is_alive:
-			status = "eliminated"
-		elif is_dis:
-			status = "disrupted"
-		elif active_kind.has(key):
-			match String(active_kind[key]):
-				"write":
-					status = "attacking"
-				"sense":
-					status = "scanning"
-				"read":
-					status = "probing"
-				"move":
-					status = "moving"
 		out.append({
 			"entrant": e,
 			"actor": actor,
 			"name": proc,
 			"role": process_role(proc),
 			"cell": cell,
-			"status": status,
 			"disrupted": is_dis,
 			"eliminated": not is_alive,
 		})

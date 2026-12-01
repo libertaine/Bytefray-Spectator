@@ -127,6 +127,58 @@ same owner; Classic retains the individual-cell view. Captions distinguish sampl
 from delivery and applied actions from refusals. The decisive capture/result appears
 only when the recorded elimination is available.
 
+### Squad Roster (Broadcast)
+
+The two Broadcast wing cards list **every process** of each entrant, in the
+recorded anchor order, under a heading that counts them
+(`SQUAD ROSTER • 7 PROCESSES`). `N ACTIVE` on the right counts the processes
+acting in the current tick; disrupted and eliminated processes are not counted.
+
+- **Size.** Squads of 3 or fewer keep the 224 px cards. A larger squad sizes
+  both cards to the larger squad, at the standard row size for every bundled
+  agent (up to 7 processes) at every supported window size, with the match feed
+  still showing its 6 turning points. Squads too large for that use compact rows
+  (the same text, less padding), so up to 12 fit at the smallest stage. Only a
+  larger squad still (no recorded agent has one) ends with a `+N MORE` row naming
+  the processes left out; the pinned process and the most recently active ones
+  stay in view, still in roster order. Nothing is left out silently.
+- **Rows.** Each row shows a three-pip activity trail (one pip for each of the
+  last 3 ticks, oldest first, coloured by what the process did), the process id
+  as recorded and the arena labels write it (`veil @79`), and the verb of its
+  latest recorded action, fading over the same 3 ticks as the ring effects.
+  A core recovery tints the row mint and a breach tints it red, for as long as
+  the ring shows the event.
+- **Pointing and pinning.** Pointing at a row outlines it in gold and marks that
+  process on the ring: a gold reticle on its hull and a gold border on its
+  nameplate. Clicking the row pins the mark so the process can be followed while
+  it moves; clicking it again removes the pin. A pin survives seeks and restart,
+  and is dropped when another presentation is opened or the view switches to
+  Agent A. The marks show only while the roster does (not in the Technical
+  Inspector or while the Auto-Focus camera is zoomed in).
+
+Verbs come only from recorded fields: the same action records the ring and the
+match feed draw. When a process acted more than once in a tick, the row shows the
+most significant action.
+
+| Verb | Recorded basis |
+| --- | --- |
+| RECOVERING | An applied WRITE that returned one of the process's own core cells to its owner |
+| BREACHING | An applied WRITE that took a cell of the opponent's core |
+| ATTACKING | An applied WRITE that took a cell the opponent owned, or a WRITE on a cell where an opponent process stood |
+| CLAIMING | An applied WRITE that took an unowned cell |
+| WRITING | An applied WRITE that changed no ownership |
+| CORE FOUND / BREACH READ / PROBING | A READ that discovered the enemy core / found its own core held by another owner / anything else |
+| SCANNING / CONTACT / REACQUIRED | A SENSE issued / its delivery classified as first contact / as reacquiring a contact |
+| DEPLOYING / MOVING | The first MOVE off the core base / any other MOVE |
+| DISRUPTED / ELIMINATED | The process is disrupted at tick end / its entrant is eliminated |
+| READY | No applied action in the last 3 ticks |
+
+There is no DEFENDING verb: the record has no defence action, and the one recorded
+defensive act, retaking an own core cell, is RECOVERING. Refused actions are not
+shown. Press **H** for the Squad Roster help beside the keyboard help, or **L**
+for the legend. The roster, its counts, its verbs and its marks exist only in
+Broadcast; the Agent A view is unchanged and keeps its own process list.
+
 **Agent A** follows Harrier's delivered knowledge: its core/processes, own actions,
 received READ/SENSE samples and remembered anonymous contacts. Switching perspective
 maps tick boundaries; it does not expose an opponent's hidden decision timing.
@@ -169,6 +221,7 @@ See [audio provenance and the excluded legacy speech assets](docs/AUDIO_ASSETS.m
 | - / + or Speed | Playback speed, in ticks per second |
 | Rendering | Filled Arcs / Classic (mouse after launch, or `--rendering=`) |
 | L | Legend |
+| Mouse over / click a Squad Roster row (Broadcast) | Mark that process on the ring / pin the mark (click again to remove it) |
 | M, Sound, volume slider | Toggle / adjust effects and arcade cues |
 | H, F1 or ? | Keyboard help |
 | Ctrl+O or File menu | Open a presentation folder; File also reopens the bundled showcase or quits |
