@@ -5,7 +5,7 @@ companion to [Bytefray](https://github.com/libertaine/Bytefray), a programmable-
 arena in which Python agents compete over a circular memory space.
 [Bytefray 6.0.0-alpha.3](https://github.com/libertaine/Bytefray/releases/tag/v6.0.0-alpha.3)
 bundles the earlier Spectator 0.1.0-alpha.2. Spectator 0.1.0-alpha.3 is released on its
-own as [standalone executables](#standalone-executables) and adds the adaptive
+own as a [public prerelease](https://github.com/libertaine/Bytefray-Spectator/releases/tag/v0.1.0-alpha.3) with standalone executables and adds the adaptive
 [Squad Roster](#squad-roster-broadcast).
 
 Spectator is a separate, experimental application maintained in its own repository.
@@ -23,6 +23,24 @@ what Agent A was actually delivered. It never runs or decides a match during pla
 The bundled showcase runs with **Godot alone: no Bytefray or Python installation
 is needed to watch it**. Generating additional matches/exports requires locally
 supplied unpublished pinned Bytefray source, as described below.
+
+## Alpha.3 Squad Roster and process highlights
+
+The adaptive Broadcast roster shows every process for squads of up to seven at
+full row size. Point at a row to locate the process in the arena, or click the
+row to pin the highlight as it moves through playback.
+
+![Mirage vs. Kudzu at tick 60, with Mirage's veil pinned](docs/media/alpha3/spectator-0.1.0-alpha.3-mirage-vs-kudzu.png)
+
+![Mirage's phantom_3 pinned and veil pointed at, with both processes marked in the arena](docs/media/alpha3/spectator-0.1.0-alpha.3-mirage-veil-phantom3.png)
+
+![Kudzu's seven processes, two of them breaching, with tendril_5 pinned](docs/media/alpha3/spectator-0.1.0-alpha.3-kudzu-seven-processes.png)
+
+![A pinned phantom_3 followed during playback of Mirage vs. Kudzu](docs/media/alpha3/spectator-0.1.0-alpha.3-pinned-phantom3-playback.gif)
+
+*Recorded Grand Tournament matches in Spectator 0.1.0-alpha.3. The animation
+follows Mirage's phantom_3 from tick 74 at the automatic 5 ticks/s.*
+
 
 ## The recorded showcase
 
@@ -69,7 +87,7 @@ resources. The Compatibility renderer still needs an available display/graphics 
 
 ### Standalone executables
 
-Release 0.1.0-alpha.3 provides single-file executables that need neither the Godot
+[Download Spectator 0.1.0-alpha.3](https://github.com/libertaine/Bytefray-Spectator/releases/tag/v0.1.0-alpha.3) for single-file executables that need neither the Godot
 editor, Bytefray nor Python: `bytefray-spectator.exe` (Windows x86_64) and
 `bytefray-spectator.x86_64` (Linux x86_64, an evaluation build; run `chmod +x` first).
 Each bundles the viewer, the showcase, the development fixture, the production
