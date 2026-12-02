@@ -22,6 +22,23 @@ const RECOVERY := Color("#7bf2c3")
 const AGENT_CYAN := Color("#38c9ff")
 const AGE_ALPHA: Array[float] = [1.0, 0.52, 0.26]
 
+# Broadcast wing cards. The Squad Roster sizes both entrant cards to the larger
+# squad (squads of 3 or fewer keep the 224 px card) and shows each process's
+# recorded activity; see roster_geometry and roster_card_model.
+const CARD_TOP := 14.0
+const CARD_H := 224.0
+const ROSTER_TOP := 132.0  # first roster row, below the card top
+const ROW_PITCH := 26.0
+const ROW_H := 22.0
+const COMPACT_PITCH := 20.0
+const COMPACT_ROW_H := 17.0
+const ROW_BOTTOM_PAD := 8.0  # a row ends at least 8 px above the card edge
+const FEED_MIN := 120.0
+const FEED_MAX := 214.0
+const FEED_COMFORT := 192.0  # the feed still shows its 6 turning points
+const WING_GAP := 8.0
+const STANDARD_ROWS := 3  # rows of the 224 px card
+
 
 static func _alpha(age: int) -> float:
 	return AGE_ALPHA[clampi(age, 0, AGE_ALPHA.size() - 1)]
@@ -317,7 +334,7 @@ static func radar_has_text(effects: Dictionary) -> bool:
 static func draw_broadcast_foreground(
 	canvas: Control, size: Vector2, state: Dictionary, entrants: Array, arena_size: int,
 	banner: String, effects: Dictionary, cores: Array, snap: Dictionary, layout: Dictionary,
-	shake: Vector2, intro_progress: float, wing_w: float, retain_radar: bool
+	shake: Vector2, intro_progress: float, wing_w: float, retain_radar: bool, highlight: Array = []
 ) -> void:
 	var font := ThemeDB.fallback_font
 	var profiles: Array = snap.get("profiles", [])
@@ -335,7 +352,7 @@ static func draw_broadcast_foreground(
 		_draw_broadcast_actions(canvas, center, radius, inner_r, outer_r, width, arena_size, effects, profiles, font, label_bounds, placed_labels)
 
 	# 6. Process Vessels + Anti-Collision Grouped Callsign Tags + Disruption Bursts.
-	_draw_broadcast_processes(canvas, center, outer_r, width, arena_size, snap.get("processes", []), effects, profiles, font, label_bounds, placed_labels)
+	_draw_broadcast_processes(canvas, center, outer_r, width, arena_size, snap.get("processes", []), effects, profiles, font, label_bounds, placed_labels, highlight)
 
 	# 6b. Core Fortress Callout Tags (placed after combat/process labels so nothing collides).
 	for spec in _draw_broadcast_cores(null, center, outer_r, inner_r, width, arena_size, state["owners"], state["alive"], entrants, cores, profiles):
@@ -680,9 +697,10 @@ static func _draw_broadcast_actions(
 static func _draw_broadcast_processes(
 	canvas: Control, center: Vector2, outer_r: float, width: float, arena_size: int,
 	processes: Array, effects: Dictionary, profiles: Array, font: Font,
-	label_bounds: Rect2, placed_labels: Array
+	label_bounds: Rect2, placed_labels: Array, highlight: Array = []
 ) -> void:
 	var vessel_r := outer_r + width * 1.15
+	var marks := roster_marks(processes, highlight)
 	# Draw all process hulls first, then place grouped non-overlapping nameplates.
 	var groups := {}  # "entrant/cell" -> Dictionary {"entrant", "actor", "cell", "names": Array, "disrupted", "eliminated"}
 	for p in processes:
@@ -696,6 +714,12 @@ static func _draw_broadcast_processes(
 		if not groups.has(gkey):
 			groups[gkey] = {"entrant": e, "actor": String(p["actor"]), "cell": cell, "names": [], "disrupted": false, "eliminated": true}
 		(groups[gkey]["names"] as Array).append(String(p["name"]))
+		if not marks.is_empty() and marks.has(process_key(p)):
+			# The roster row the viewer points at or pinned: a gold reticle on its
+			# hull, at the cell it occupies in this frame, and a gold nameplate border.
+			groups[gkey]["highlight"] = true
+			var mid := _at(center, vessel_r, cell + 0.5, arena_size) + Vector2.from_angle(_angle(cell + 0.5, arena_size)) * 9.0
+			_draw_reticle(canvas, mid, 17.0, GOLD, 2.2)
 		if bool(p["disrupted"]):
 			groups[gkey]["disrupted"] = true
 		if not bool(p["eliminated"]):
@@ -718,7 +742,9 @@ static func _draw_broadcast_processes(
 		var is_dis := bool(g["disrupted"])
 		var is_elim := bool(g["eliminated"])
 		var box_border := CRIMSON if is_dis else (Color(col, 0.35) if is_elim else Color(col, 0.72))
-		_draw_pill(canvas, box, Color("#080d18", 0.88), box_border, 1.0)
+		if g.has("highlight"):
+			box_border = GOLD
+		_draw_pill(canvas, box, Color("#080d18", 0.88), box_border, 1.0 if not g.has("highlight") else 2.0)
 		canvas.draw_string(font, box.position + Vector2(4.0, 10.5), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.5) if is_elim else pal["bright"])
 
 	# Tick-end disruption shockwaves.
@@ -882,32 +908,40 @@ static func core_wing_events(effects: Dictionary) -> Dictionary:
 	return cell_events
 
 
-static func draw_core_wings(canvas: Control, size: Vector2, wing_w: float, owners: PackedInt32Array, snap: Dictionary, cell_events: Dictionary) -> void:
+## `roster` holds the Squad Roster's geometry (roster_geometry), its recorded
+## activity (roster_activity) and the pointed-at and pinned processes. An empty
+## dictionary draws the 224 px cards with no activity.
+static func draw_core_wings(canvas: Control, size: Vector2, wing_w: float, owners: PackedInt32Array, snap: Dictionary, cell_events: Dictionary, roster: Dictionary = {}) -> void:
 	var profiles: Array = snap["profiles"]
 	var cores: Array = snap["cores"]
 	var processes: Array = snap["processes"]
 	var font := ThemeDB.fallback_font
-	var left_top := Rect2(14.0, 14.0, wing_w, 224.0)
-	_draw_entrant_wing_card(canvas, left_top, profiles[0], cores[0], owners, processes, profiles, cell_events, font)
-	var right_top := Rect2(size.x - 14.0 - wing_w, 14.0, wing_w, 224.0)
-	_draw_entrant_wing_card(canvas, right_top, profiles[1], cores[1], owners, processes, profiles, cell_events, font)
+	var card_h := float(roster.get("card_h", CARD_H))
+	var left_top := Rect2(CARD_TOP, CARD_TOP, wing_w, card_h)
+	_draw_entrant_wing_card(canvas, left_top, profiles[0], cores[0], owners, processes, profiles, cell_events, font, roster)
+	var right_top := Rect2(size.x - CARD_TOP - wing_w, CARD_TOP, wing_w, card_h)
+	_draw_entrant_wing_card(canvas, right_top, profiles[1], cores[1], owners, processes, profiles, cell_events, font, roster)
 
 
-static func draw_feed_wing(canvas: Control, size: Vector2, wing_w: float, chips: Array) -> void:
-	var feed_h := clampf(size.y - 262.0, 120.0, 214.0)
+## `feed_h` < 0 keeps the original feed height for the window.
+static func draw_feed_wing(canvas: Control, size: Vector2, wing_w: float, chips: Array, feed_h: float = -1.0) -> void:
+	if feed_h < 0.0:
+		feed_h = clampf(size.y - 262.0, 120.0, 214.0)
 	var feed_rect := Rect2(14.0, size.y - feed_h - 14.0, wing_w, feed_h)
 	_draw_race_control_feed(canvas, feed_rect, chips, ThemeDB.fallback_font, "MATCH FEED  •  TURNING POINTS")
 
 
-static func draw_telemetry_wing(canvas: Control, size: Vector2, wing_w: float, snap: Dictionary) -> void:
-	var feed_h := clampf(size.y - 262.0, 120.0, 214.0)
+static func draw_telemetry_wing(canvas: Control, size: Vector2, wing_w: float, snap: Dictionary, feed_h: float = -1.0) -> void:
+	if feed_h < 0.0:
+		feed_h = clampf(size.y - 262.0, 120.0, 214.0)
 	var tel_rect := Rect2(size.x - 14.0 - wing_w, size.y - feed_h - 14.0, wing_w, feed_h)
 	_draw_telemetry_key_card(canvas, tel_rect, snap, ThemeDB.fallback_font)
 
 
 static func _draw_entrant_wing_card(
 	canvas: Control, rect: Rect2, profile: Dictionary, core: Dictionary,
-	owners: PackedInt32Array, processes: Array, all_profiles: Array, cell_events: Dictionary, font: Font
+	owners: PackedInt32Array, processes: Array, all_profiles: Array, cell_events: Dictionary, font: Font,
+	roster: Dictionary = {}
 ) -> void:
 	var e := int(profile["index"])
 	var pal: Dictionary = profile["palette"]
@@ -957,25 +991,348 @@ static func _draw_entrant_wing_card(
 
 	# Process Squad Roster.
 	canvas.draw_line(Vector2(rect.position.x + 12.0, tile_y + tile_h + 25.0), Vector2(rect.end.x - 12.0, tile_y + tile_h + 25.0), Color(BEZEL_OUTER, 0.55), 1.0)
-	canvas.draw_string(font, Vector2(rect.position.x + 12.0, tile_y + tile_h + 41.0), "SQUAD ROSTER", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, TEXT_SUB)
-	var py := tile_y + tile_h + 52.0
+	_draw_roster_section(canvas, rect, e, pal, processes, roster, font)
+
+
+# =============================================================================
+# SQUAD ROSTER (BROADCAST WINGS ONLY)
+# =============================================================================
+
+## Card and feed geometry of the Squad Roster for a stage of `size`. `counts`
+## holds each entrant's process count (a roster is fixed for the whole match,
+## so the geometry never changes during playback).
+##
+## Squads of 3 or fewer keep the 224 px cards and the original feed. Larger
+## squads size both cards to the larger squad: standard rows while the feed
+## keeps its 6 turning points, compact rows (same text size, less padding)
+## beyond that, and an explicit "+N MORE" row only when even compact rows
+## cannot fit. Both cards always share one height, and the feed and key cards
+## below them never shrink below FEED_MIN.
+static func roster_geometry(size: Vector2, counts: Array) -> Dictionary:
+	var feed_h := clampf(size.y - 262.0, FEED_MIN, FEED_MAX)
+	var squad := 0
+	for c in counts:
+		squad = maxi(squad, int(c))
+	var geo := {
+		"card_h": CARD_H, "feed_h": feed_h, "pitch": ROW_PITCH, "row_h": ROW_H,
+		"rows": roster_capacity(CARD_H, ROW_PITCH, ROW_H), "squad": squad,
+		"compact": false, "overflow": false,
+	}
+	if squad <= int(geo["rows"]):
+		return geo
+	var column_h := size.y - CARD_TOP * 2.0  # card + gap + feed
+	var max_card := maxf(CARD_H, column_h - FEED_MIN - WING_GAP)
+	var comfort_card := maxf(CARD_H, column_h - minf(feed_h, FEED_COMFORT) - WING_GAP)
+	var pitch := ROW_PITCH
+	var row_h := ROW_H
+	var need := roster_card_height(squad, pitch, row_h)
+	if need > comfort_card:
+		pitch = COMPACT_PITCH
+		row_h = COMPACT_ROW_H
+		need = roster_card_height(squad, pitch, row_h)
+		geo["compact"] = true
+	var card_h := minf(maxf(need, CARD_H), max_card)
+	geo["card_h"] = card_h
+	geo["pitch"] = pitch
+	geo["row_h"] = row_h
+	geo["rows"] = roster_capacity(card_h, pitch, row_h)
+	geo["feed_h"] = clampf(column_h - card_h - WING_GAP, FEED_MIN, feed_h)
+	geo["overflow"] = squad > int(geo["rows"])
+	return geo
+
+
+static func roster_card_height(rows: int, pitch: float, row_h: float) -> float:
+	return ROSTER_TOP + float(maxi(1, rows) - 1) * pitch + row_h + ROW_BOTTOM_PAD
+
+
+static func roster_capacity(card_h: float, pitch: float, row_h: float) -> int:
+	return maxi(0, int(floor((card_h - ROSTER_TOP - row_h - ROW_BOTTOM_PAD) / pitch)) + 1)
+
+
+static func process_key(p: Dictionary) -> String:
+	return "%s/%s" % [p["actor"], p["name"]]
+
+
+## What one roster card shows for entrant `e`: its rows (always in roster
+## order), the processes it leaves out, its heading, the right-hand ACTIVE note
+## and, when processes are left out, the "+N MORE" summary that names them.
+## Pure, so the drawing code, the pointer hit test and the checks share it.
+static func roster_card_model(processes: Array, e: int, roster: Dictionary) -> Dictionary:
+	var own: Array = []
 	for p in processes:
-		if int(p["entrant"]) != e:
+		if int(p["entrant"]) == e:
+			own.append(p)
+	var count := own.size()
+	var capacity := int(roster.get("rows", STANDARD_ROWS))
+	var activity: Dictionary = roster.get("activity", {})
+	var active := 0
+	for p in own:
+		# Acting this tick, and not shown as DISRUPTED or ELIMINATED in its row.
+		if not bool(p["disrupted"]) and not bool(p["eliminated"]) and int((activity.get(process_key(p), {}) as Dictionary).get("age", 9)) == 0:
+			active += 1
+	var model := {
+		"count": count, "rows": own, "hidden": [], "summary": "", "active": active,
+		"heading": "SQUAD ROSTER  •  %d %s" % [count, "PROCESS" if count == 1 else "PROCESSES"],
+		"note": ("%d ACTIVE" % active) if active > 0 else "",
+	}
+	if count > capacity:
+		# Keep the pinned process and then the most recently active ones in view,
+		# still in roster order; the last row names the rest, so nothing is left
+		# out silently.
+		var pin := String(roster.get("pin", ""))
+		var order: Array = range(count)
+		order.sort_custom(func(a: int, b: int) -> bool:
+			var ra := _activity_rank(activity, own[a], pin)
+			var rb := _activity_rank(activity, own[b], pin)
+			return ra < rb if ra != rb else a < b)
+		var keep: Array = order.slice(0, maxi(0, capacity - 1))
+		keep.sort()
+		var rows: Array = []
+		var hidden: Array = []
+		for k in count:
+			(rows if keep.has(k) else hidden).append(own[k])
+		model["rows"] = rows
+		model["hidden"] = hidden
+		var names := PackedStringArray()
+		for p in hidden:
+			names.append(String(p["name"]))
+		model["summary"] = "+%d MORE  •  %s" % [hidden.size(), ", ".join(names)]
+	return model
+
+
+## Lower ranks stay in view first: the pinned process, then the most recent and
+## most significant activity (age * 100 - significance), then disrupted, then idle.
+static func _activity_rank(activity: Dictionary, p: Dictionary, pin: String) -> int:
+	if pin != "" and process_key(p) == pin:
+		return -1000
+	if bool(p["disrupted"]):
+		return 0
+	var act: Dictionary = activity.get(process_key(p), {})
+	if act.is_empty():
+		return 1000
+	return int(act["age"]) * 100 - int(act["sig"])
+
+
+## Each process's recorded activity over the ring's effect window (the last
+## BroadcastEffects.EFFECT_TICKS ticks, at the same ages the ring fades by):
+## the verb of its latest action (the most significant one when it acted
+## several times in that tick), the most recent core recovery or breach it
+## made, and a per-tick trail, oldest first. Built only from `effects`
+## (BroadcastEffects.at for the current frame) and the current tick, so it
+## shows nothing after the current frame and rebuilds exactly on any seek.
+static func roster_activity(effects: Dictionary, tick: int) -> Dictionary:
+	var out := {}
+	for action in effects.get("actions", []):
+		if action["outcome"] == "refused":
 			continue
-		if py + 24.0 > rect.end.y - 6.0:
-			break
-		var st := String(p["status"])
-		var row_r := Rect2(rect.position.x + 12.0, py, rect.size.x - 24.0, 22.0)
-		var row_border := CRIMSON if st == "disrupted" else (GOLD if st == "probing" else (Color(col, 0.65) if st == "attacking" or st == "scanning" else Color("#1c283e")))
-		_draw_pill(canvas, row_r, Color("#0f1728", 0.9), row_border, 1.0)
-		# Small role badge dot/glyph.
-		canvas.draw_circle(row_r.position + Vector2(10.0, 11.0), 4.0, CRIMSON if st == "disrupted" else (col.darkened(0.6) if st == "eliminated" else col))
-		canvas.draw_string(font, row_r.position + Vector2(20.0, 15.0), "%s  @%d" % [String(p["name"]).to_upper(), int(p["cell"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, TEXT_SUB if st == "eliminated" else TEXT_BRIGHT)
-		var st_lbl := st.to_upper()
-		var st_col: Color = CRIMSON if st == "disrupted" else (GOLD if st == "probing" or st == "scanning" else (pal["bright"] if st == "attacking" else TEXT_SUB))
-		var st_sz := font.get_string_size(st_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
-		canvas.draw_string(font, Vector2(row_r.end.x - st_sz.x - 8.0, row_r.position.y + 15.0), st_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, st_col)
-		py += 26.0
+		var age := int(action["age"])
+		if age < 0 or age > 2:
+			continue
+		_note_activity(out, "%s/%s" % [action["actor"], action["process"]], age, _activity_verb(action), String(action.get("core_change", "")))
+	for sense in effects.get("senses", []):
+		var key := "%s/%s" % [sense["actor"], sense["process"]]
+		var s_age := tick - int(sense["t"])
+		if s_age >= 0 and s_age <= 2:
+			_note_activity(out, key, s_age, ["SCANNING", 3, "gold"], "")
+		var kind := String(sense.get("sense_kind", ""))
+		if sense["state"] == "delivered" and (kind == "first_contact" or kind == "reacquire"):
+			var d_age := int(sense["age"])
+			if d_age >= 0 and d_age <= 2:
+				_note_activity(out, key, d_age, ["CONTACT" if kind == "first_contact" else "REACQUIRED", 5, "gold"], "")
+	return out
+
+
+## [verb, significance, tone] of one applied action, from its recorded fields only.
+static func _activity_verb(action: Dictionary) -> Array:
+	match String(action["kind"]):
+		"write":
+			var change := String(action["core_change"])
+			if change == "recovery":
+				return ["RECOVERING", 9, "recovery"]
+			if change == "damage":
+				return ["BREACHING", 8, "breach"]
+			var before := int(action["before_owner"])
+			var own := int(action["entrant"])
+			if action["outcome"] == "took" and before >= 0 and before != own:
+				return ["ATTACKING", 7, "attack"]
+			if not (action["hits"] as Array).is_empty():
+				return ["ATTACKING", 6, "attack"]
+			if action["outcome"] == "took":
+				return ["CLAIMING", 5, "claim"]
+			return ["WRITING", 2, "plain"]
+		"read":
+			var r_kind := String(action.get("read_kind", ""))
+			if r_kind == "enemy_core" and bool(action.get("read_discovery", false)):
+				return ["CORE FOUND", 6, "gold"]
+			if r_kind == "own_core_damaged":
+				return ["BREACH READ", 5, "breach"]
+			return ["PROBING", 4, "gold"]
+		"move":
+			if bool(action.get("deployment", false)):
+				return ["DEPLOYING", 3, "claim"]
+			return ["MOVING", 1, "plain"]
+	return ["ACTING", 0, "plain"]
+
+
+static func _note_activity(out: Dictionary, key: String, age: int, act: Array, core_change: String) -> void:
+	var rec: Dictionary = out.get(key, {})
+	if rec.is_empty():
+		rec = {"verb": "", "tone": "plain", "age": 9, "sig": -1, "event": "", "event_age": 9,
+			"trail": ["", "", ""], "trail_sig": [-1, -1, -1]}
+		out[key] = rec
+	var sig := int(act[1])
+	if age < int(rec["age"]) or (age == int(rec["age"]) and sig > int(rec["sig"])):
+		rec["verb"] = act[0]
+		rec["tone"] = act[2]
+		rec["age"] = age
+		rec["sig"] = sig
+	var slot := 2 - age
+	if sig > int(rec["trail_sig"][slot]):
+		rec["trail_sig"][slot] = sig
+		rec["trail"][slot] = act[2]
+	if core_change != "" and (age < int(rec["event_age"]) or (age == int(rec["event_age"]) and core_change == "recovery")):
+		rec["event"] = core_change
+		rec["event_age"] = age
+
+
+static func _tone_color(tone: String, pal: Dictionary) -> Color:
+	match tone:
+		"recovery":
+			return RECOVERY
+		"breach":
+			return CRIMSON
+		"attack":
+			return pal["bright"]
+		"claim":
+			return pal["primary"]
+		"gold":
+			return GOLD
+		"idle":
+			return Color(TEXT_SUB, 0.6)
+		"dead":
+			return Color(TEXT_SUB, 0.45)
+	return TEXT_SUB
+
+
+## Left and right card rectangles, matching draw_core_wings.
+static func roster_card_rects(size: Vector2, wing_w: float, card_h: float) -> Array:
+	return [
+		Rect2(CARD_TOP, CARD_TOP, wing_w, card_h),
+		Rect2(size.x - CARD_TOP - wing_w, CARD_TOP, wing_w, card_h),
+	]
+
+
+static func roster_row_rect(card: Rect2, slot: int, pitch: float, row_h: float) -> Rect2:
+	return Rect2(card.position.x + 12.0, card.position.y + ROSTER_TOP + float(slot) * pitch, card.size.x - 24.0, row_h)
+
+
+## The ring cells the roster highlight marks: process key -> the cell that
+## process occupies in this frame, for every highlighted key the roster holds.
+## Shared by the ring drawing and the checks.
+static func roster_marks(processes: Array, highlight: Array) -> Dictionary:
+	var marks := {}
+	if highlight.is_empty():
+		return marks
+	for p in processes:
+		var key := process_key(p)
+		if highlight.has(key):
+			marks[key] = int(p["cell"])
+	return marks
+
+
+static func _draw_roster_section(canvas: Control, rect: Rect2, e: int, pal: Dictionary, processes: Array, roster: Dictionary, font: Font) -> void:
+	var model := roster_card_model(processes, e, roster)
+	var head_y := rect.position.y + ROSTER_TOP - 11.0
+	var note := String(model["note"])
+	var note_w := 0.0
+	if note != "":
+		var n_sz := font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+		canvas.draw_string(font, Vector2(rect.end.x - 12.0 - n_sz.x, head_y), note, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, pal["bright"])
+		note_w = n_sz.x + 8.0
+	var heading := _fit(font, String(model["heading"]), rect.size.x - 24.0 - note_w, 10)
+	canvas.draw_string(font, Vector2(rect.position.x + 12.0, head_y), heading, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, TEXT_SUB)
+	var pitch := float(roster.get("pitch", ROW_PITCH))
+	var row_h := float(roster.get("row_h", ROW_H))
+	var rows: Array = model["rows"]
+	var activity: Dictionary = roster.get("activity", {})
+	var hover := String(roster.get("hover", ""))
+	var pin := String(roster.get("pin", ""))
+	for k in rows.size():
+		var key := process_key(rows[k])
+		_draw_activity_row(canvas, roster_row_rect(rect, k, pitch, row_h), rows[k], pal, activity.get(key, {}), font, key == hover, key == pin)
+	var summary := String(model["summary"])
+	if summary != "":
+		var r := roster_row_rect(rect, rows.size(), pitch, row_h)
+		_draw_pill(canvas, r, Color("#0b1220", 0.9), Color(GOLD, 0.45), 1.0)
+		canvas.draw_string(font, Vector2(r.position.x + 8.0, r.position.y + (15.0 if row_h >= ROW_H else 13.0)), _fit(font, summary, r.size.x - 16.0, 10), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, GOLD)
+
+
+## One roster row: a three-tick activity trail, the recorded process id and
+## cell, and the verb of its latest recorded action, fading over the effect
+## window. A core recovery or breach tints the row for as long as the ring
+## shows it. The row the pointer is over gets a gold border and a lighter
+## fill; a pinned row keeps a gold border and a gold bar on its left edge.
+static func _draw_activity_row(canvas: Control, r: Rect2, p: Dictionary, pal: Dictionary, act: Dictionary, font: Font, hovered: bool = false, pinned: bool = false) -> void:
+	var verb := String(act.get("verb", ""))
+	var tone := String(act.get("tone", "plain"))
+	var age := int(act.get("age", 9))
+	var eliminated := bool(p["eliminated"])
+	if eliminated:
+		verb = "ELIMINATED"
+		tone = "dead"
+		age = 0
+	elif bool(p["disrupted"]):
+		verb = "DISRUPTED"
+		tone = "breach"
+		age = 0
+	elif verb == "":
+		verb = "READY"
+		tone = "idle"
+		age = 0
+	var tone_col := _tone_color(tone, pal)
+	var event := String(act.get("event", ""))
+	var ev_age := int(act.get("event_age", 9))
+	var has_event := event != "" and ev_age <= 2 and not eliminated
+	var ev_col := RECOVERY if event == "recovery" else CRIMSON
+	var fill := Color("#18233a", 0.95) if hovered else Color("#0f1728", 0.9)
+	var border := Color("#1c283e")
+	var border_w := 1.0
+	if has_event:
+		fill = fill.lerp(Color(ev_col, 0.9), [0.30, 0.18, 0.09][ev_age])
+		border = Color(ev_col, [0.95, 0.6, 0.4][ev_age])
+		border_w = 1.6 if ev_age == 0 else 1.0
+	elif age == 0 and tone != "idle" and tone != "plain" and tone != "dead":
+		border = Color(tone_col, 0.75)
+	if hovered or pinned:
+		border = GOLD
+		border_w = 1.6
+	_draw_pill(canvas, r, fill, border, border_w)
+	if pinned:
+		canvas.draw_rect(Rect2(r.position, Vector2(3.0, r.size.y)), GOLD)
+	# Activity trail: one pip per tick of the effect window, oldest first.
+	var trail: Array = act.get("trail", ["", "", ""])
+	for k in 3:
+		var t_tone := String(trail[k])
+		var pc := Color(_tone_color(t_tone, pal), 0.95) if t_tone != "" else Color("#26344d")
+		if eliminated:
+			pc = Color("#1d2638")
+		canvas.draw_rect(Rect2(r.position.x + 6.0 + float(k) * 5.0, r.position.y + 4.0, 3.0, r.size.y - 8.0), pc)
+	var text_y := r.position.y + (15.0 if r.size.y >= ROW_H else 13.0)
+	var v_col := Color(tone_col, [1.0, 0.66, 0.46][clampi(age, 0, 2)])
+	var v_sz := font.get_string_size(verb, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+	canvas.draw_string(font, Vector2(r.end.x - v_sz.x - 8.0, text_y), verb, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, v_col)
+	var label := _fit(font, "%s  @%d" % [String(p["name"]), int(p["cell"])], r.size.x - 25.0 - v_sz.x - 14.0, 11)
+	canvas.draw_string(font, Vector2(r.position.x + 25.0, text_y), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, TEXT_SUB if eliminated else TEXT_BRIGHT)
+
+
+## `text`, shortened with an ellipsis to fit `max_w` at `font_size`.
+static func _fit(font: Font, text: String, max_w: float, font_size: int) -> String:
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_w:
+		return text
+	var cut := text.length()
+	while cut > 1 and font.get_string_size(text.substr(0, cut) + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > max_w:
+		cut -= 1
+	return text.substr(0, cut) + "…"
 
 
 static func _draw_race_control_feed(canvas: Control, rect: Rect2, chips: Array, font: Font, heading: String) -> void:
@@ -1023,6 +1380,7 @@ static func _draw_telemetry_key_card(canvas: Control, rect: Rect2, snap: Diction
 		[GOLD, "[ ]", "SENSE Lock / Reacquire"],
 		[CRIMSON, "◎", "Core Breach / Disruption"],
 		[RECOVERY, "◎", "Core Cell Recovery"],
+		[GOLD, "ROW", "Point / click: mark on ring"],
 		[TEXT_SUB, "I / V / S", "Inspector / Camera / Slow-Mo"],
 	]
 	var y := rect.position.y + 76.0

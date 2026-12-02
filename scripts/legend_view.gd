@@ -3,9 +3,11 @@ extends Control
 ##
 ## The legend is static per perspective: it is the same at every position of
 ## every match, so it reveals nothing. The Agent A legend describes only what
-## the Agent A view draws.
+## the Agent A view draws. The Broadcast legend also explains the Squad Roster
+## rows of the Broadcast wing cards.
 
 const RingView := preload("res://scripts/ring_view.gd")
+const ArenaRenderer := preload("res://scripts/arena_renderer.gd")
 
 const BROADCAST := [
 	["owned", "Cells owned by A / B"],
@@ -18,6 +20,10 @@ const BROADCAST := [
 	["move", "MOVE"],
 	["core_marks", "Core cell lost (red) / regained (white)"],
 	["burst", "Hit at tick end; effects fade over 3 ticks"],
+	["roster_row", "Roster row: last 3 ticks of activity, latest verb"],
+	["roster_recovering", "RECOVERING: the process retook an own core cell"],
+	["roster_breaching", "BREACHING: the process took an opponent core cell"],
+	["roster_mark", "Roster process pointed at or pinned (gold mark)"],
 ]
 const AGENT := [
 	["own_core", "Own core location (ownership not delivered)"],
@@ -116,6 +122,28 @@ func _glyph(kind: String, at: Vector2) -> void:
 		"contacts":
 			_triangle(at + Vector2(6, 0), gold, false)
 			_triangle(at + Vector2(30, 0), Color(0.6, 0.6, 0.6), false)
+		"roster_row":
+			_roster_pill(at, Color("#0f1728"), Color("#1c283e"))
+			for k in 3:
+				draw_rect(Rect2(at + Vector2(4 + k * 5, -4), Vector2(3, 8)), [a, a.lightened(0.35), Color("#26344d")][k])
+			draw_rect(Rect2(at + Vector2(24, -1), Vector2(18, 2)), Color("#dce8f8", 0.7))
+		"roster_recovering":
+			_roster_pill(at, Color("#0f1728").lerp(ArenaRenderer.RECOVERY, 0.3), ArenaRenderer.RECOVERY)
+		"roster_breaching":
+			_roster_pill(at, Color("#0f1728").lerp(ArenaRenderer.CRIMSON, 0.3), ArenaRenderer.CRIMSON)
+		"roster_mark":
+			_roster_pill(at, Color("#18233a"), ArenaRenderer.GOLD, 26.0)
+			draw_rect(Rect2(at + Vector2(0, -6), Vector2(3, 12)), ArenaRenderer.GOLD)
+			draw_arc(at + Vector2(38, 0), 6.0, 0.0, TAU, 16, ArenaRenderer.GOLD, 1.5)
+			for k in 4:
+				var direction := Vector2.from_angle(TAU * k / 4.0)
+				draw_line(at + Vector2(38, 0) + direction * 4.0, at + Vector2(38, 0) + direction * 9.0, ArenaRenderer.GOLD, 1.5)
+
+
+func _roster_pill(at: Vector2, fill: Color, border: Color, width: float = 46.0) -> void:
+	var box := Rect2(at + Vector2(0, -6), Vector2(width, 12))
+	draw_rect(box, fill)
+	draw_rect(box, border, false, 1.0)
 
 
 func _triangle(at: Vector2, color: Color, filled: bool) -> void:

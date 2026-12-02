@@ -78,6 +78,15 @@ var _feed_wing_chips: Array = []
 var _wing_tension := -1.0
 var _wing_events: Dictionary = {}
 
+# Squad Roster pointer state. It names Broadcast processes, so it is
+# Broadcast-only: show_agent(), clear() and reset_roster_view() drop it, and it
+# reacts only while the Broadcast wings are shown.
+var _roster: Dictionary = {}  # parameters of the drawn roster ({} while the wings are hidden)
+var _roster_pointer := Vector2(-1.0, -1.0)  # last pointer position in Broadcast (negative = none)
+var _roster_hover := ""  # "actor/process" of the roster row under the pointer
+var _roster_pin := ""  # "actor/process" pinned by a click
+var _wing_feed_h := -1.0
+
 
 func _ready() -> void:
 	_arena_backdrop = _make_moving_layer(_draw_arena_backdrop)
@@ -114,6 +123,7 @@ func _resize_presentation() -> void:
 	_core_wing_inputs = []
 	_feed_wing_chips = []
 	_wing_tension = -1.0
+	_wing_feed_h = -1.0
 	_redraw_presentation()
 	_feed_wing.queue_redraw()
 
@@ -200,7 +210,19 @@ func _draw_arena_foreground() -> void:
 	var wing_width := _wing_width() if _core_wing.visible else 0.0
 	ArenaRenderer.draw_broadcast_foreground(_arena_foreground, size, state, entrants,
 		arena_size, banner, effects, cores, broadcast_snap, _arena_layout(), _camera_shake(),
-		intro_progress, wing_width, _retain_radar)
+		intro_progress, wing_width, _retain_radar, _roster_highlight())
+
+
+## The processes the ring marks: the pinned and the pointed-at roster rows,
+## only while the roster itself is shown.
+func _roster_highlight() -> Array:
+	var keys: Array = []
+	if mode != "broadcast" or _roster.is_empty():
+		return keys
+	for key in [_roster_pin, _roster_hover]:
+		if key != "" and not keys.has(key):
+			keys.append(key)
+	return keys
 
 
 func _update_wings() -> void:
@@ -224,6 +246,12 @@ func _update_wings() -> void:
 		_feed_wing_chips = []
 		_wing_tension = -1.0
 		_wing_events = {}
+		_roster = {}
+		_wing_feed_h = -1.0
+		# No row is under the pointer while the roster is hidden; a pin stays
+		# for when it returns (the ring marks it only while the roster is shown).
+		_roster_hover = ""
+		mouse_default_cursor_shape = Control.CURSOR_ARROW
 		return
 
 	# Armor and roster depend on the core cells and live roster, independently
@@ -234,22 +262,47 @@ func _update_wings() -> void:
 		for cell in profiles[e]["core_cells"]:
 			armor.append(owners[cell] if cell >= 0 and cell < owners.size() else -1)
 	var cell_events := ArenaRenderer.core_wing_events(effects)
-	var inputs := [profiles, cores, armor, broadcast_snap["processes"], cell_events]
+	var roster := _roster_params()
+	# The row under the pointer, from the rows drawn now: an overflowing card
+	# reorders its rows by activity, so the pointed-at process is re-derived.
+	_roster_hover = String(_roster_hit_in(_roster_pointer, roster).get("key", ""))
+	roster["hover"] = _roster_hover
+	var inputs := [profiles, cores, armor, broadcast_snap["processes"], cell_events, roster]
 	if _core_wing_inputs != inputs:
 		_core_wing_inputs = inputs
 		_wing_events = cell_events
+		_roster = roster
 		_core_wing.queue_redraw()
+
+	# A taller roster card shortens the feed and key cards below it.
+	var feed_h := float(roster.get("feed_h", -1.0))
+	var feed_moved := _wing_feed_h != feed_h
+	_wing_feed_h = feed_h
 
 	var chips: Array = broadcast_snap["story_chips"]
 	var recent := chips.slice(maxi(0, chips.size() - 7))
-	if _feed_wing_chips != recent:
+	if _feed_wing_chips != recent or feed_moved:
 		_feed_wing_chips = recent
 		_feed_wing.queue_redraw()
 
 	var tension := float(broadcast_snap["tension"])
-	if _wing_tension != tension:
+	if _wing_tension != tension or feed_moved:
 		_wing_tension = tension
 		_telemetry_wing.queue_redraw()
+
+
+## Draw parameters of the Squad Roster: its geometry for this stage, each
+## process's recorded activity at this frame and the pinned process.
+func _roster_params() -> Dictionary:
+	var counts := [0, 0]
+	for p in broadcast_snap["processes"]:
+		var e := int(p["entrant"])
+		if e >= 0 and e < counts.size():
+			counts[e] += 1
+	var params := ArenaRenderer.roster_geometry(size, counts)
+	params["activity"] = ArenaRenderer.roster_activity(effects, int(state["tick"]))
+	params["pin"] = _roster_pin
+	return params
 
 
 func _wing_width() -> float:
@@ -257,15 +310,98 @@ func _wing_width() -> float:
 
 
 func _draw_core_wing() -> void:
-	ArenaRenderer.draw_core_wings(_core_wing, size, _wing_width(), state["owners"], broadcast_snap, _wing_events)
+	ArenaRenderer.draw_core_wings(_core_wing, size, _wing_width(), state["owners"], broadcast_snap, _wing_events, _roster)
 
 
 func _draw_feed_wing() -> void:
-	ArenaRenderer.draw_feed_wing(_feed_wing, size, _wing_width(), _feed_wing_chips)
+	ArenaRenderer.draw_feed_wing(_feed_wing, size, _wing_width(), _feed_wing_chips, _wing_feed_h)
 
 
 func _draw_telemetry_wing() -> void:
-	ArenaRenderer.draw_telemetry_wing(_telemetry_wing, size, _wing_width(), broadcast_snap)
+	ArenaRenderer.draw_telemetry_wing(_telemetry_wing, size, _wing_width(), broadcast_snap, _wing_feed_h)
+
+
+# --- Squad Roster pointer -----------------------------------------------------
+
+## A new presentation: nothing pointed at or pinned carries over.
+func reset_roster_view() -> void:
+	_reset_roster_pointer()
+	_core_wing_inputs = []
+
+
+func _reset_roster_pointer() -> void:
+	_roster_pointer = Vector2(-1.0, -1.0)
+	_roster_hover = ""
+	_roster_pin = ""
+	mouse_default_cursor_shape = Control.CURSOR_ARROW
+
+
+## Pointer target at `pos` in the drawn roster: {"kind": "row", "entrant",
+## "key"} for a process row, {"kind": "more" | "card", "entrant", "key": ""}
+## elsewhere on a card, or {} off the cards, outside Broadcast and while the
+## roster is hidden.
+func roster_hit(pos: Vector2) -> Dictionary:
+	return _roster_hit_in(pos, _roster)
+
+
+func _roster_hit_in(pos: Vector2, roster: Dictionary) -> Dictionary:
+	if mode != "broadcast" or roster.is_empty() or not _core_wing.visible or pos.x < 0.0:
+		return {}
+	var pitch := float(roster["pitch"])
+	var row_h := float(roster["row_h"])
+	var cards := ArenaRenderer.roster_card_rects(size, _wing_width(), float(roster["card_h"]))
+	for e in cards.size():
+		var card: Rect2 = cards[e]
+		if not card.has_point(pos):
+			continue
+		var model := ArenaRenderer.roster_card_model(broadcast_snap["processes"], e, roster)
+		var rows: Array = model["rows"]
+		for slot in rows.size():
+			if ArenaRenderer.roster_row_rect(card, slot, pitch, row_h).has_point(pos):
+				return {"kind": "row", "entrant": e, "key": ArenaRenderer.process_key(rows[slot])}
+		if String(model["summary"]) != "" and ArenaRenderer.roster_row_rect(card, rows.size(), pitch, row_h).has_point(pos):
+			return {"kind": "more", "entrant": e, "key": ""}
+		return {"kind": "card", "entrant": e, "key": ""}
+	return {}
+
+
+## Pointing at a roster row marks that process on the ring; a click pins the
+## mark and a click on the pinned row removes it. Broadcast only.
+func _gui_input(event: InputEvent) -> void:
+	if mode != "broadcast":
+		return
+	if event is InputEventMouseMotion:
+		_roster_pointer = event.position
+		var hit := roster_hit(event.position)
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if hit.get("kind", "") == "row" else Control.CURSOR_ARROW
+		_set_roster_hover(String(hit.get("key", "")))
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var hit := roster_hit(event.position)
+		if hit.get("kind", "") != "row":
+			return
+		_roster_pin = "" if _roster_pin == hit["key"] else String(hit["key"])
+		_roster_changed()
+		accept_event()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT:
+		_roster_pointer = Vector2(-1.0, -1.0)
+		mouse_default_cursor_shape = Control.CURSOR_ARROW
+		if _roster_hover != "":
+			_set_roster_hover("")
+
+
+func _set_roster_hover(key: String) -> void:
+	if key != _roster_hover:
+		_roster_hover = key
+		_roster_changed()
+
+
+func _roster_changed() -> void:
+	_update_wings()
+	if _arena_foreground != null and _arena_foreground.visible:
+		_arena_foreground.queue_redraw()
 
 
 func show_broadcast(new_state: Dictionary, broadcast_entrants: Array, cells: int, result_banner: String = "", new_effects: Dictionary = {}, core_status: Array = []) -> void:
@@ -308,6 +444,7 @@ func show_agent(new_state: Dictionary, cells: int, half_width: int = -1) -> void
 	_cam_target_zoom = 1.0
 	_shake_amp = 0.0
 	sense_half_width = half_width
+	_reset_roster_pointer()
 	state = new_state
 	_redraw_presentation()
 
@@ -332,6 +469,7 @@ func clear() -> void:
 	_cam_zoom = 1.0
 	_cam_target_zoom = 1.0
 	_shake_amp = 0.0
+	_reset_roster_pointer()
 	state = {}
 	_redraw_presentation()
 
