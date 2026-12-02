@@ -1,9 +1,12 @@
 # Bytefray Spectator
 
-**Experimental / Alpha Preview (`0.1.0-alpha.2`).** The official experimental Godot
-companion to [Bytefray](https://github.com/libertaine/Bytefray) (bundled with
-[Bytefray 6.0.0-alpha.2](https://github.com/libertaine/Bytefray/releases/tag/v6.0.0-alpha.2)),
-a programmable-agent arena in which Python agents compete over a circular memory space.
+**Experimental / Alpha Preview (`0.1.0-alpha.3`).** The official experimental Godot
+companion to [Bytefray](https://github.com/libertaine/Bytefray), a programmable-agent
+arena in which Python agents compete over a circular memory space.
+[Bytefray 6.0.0-alpha.3](https://github.com/libertaine/Bytefray/releases/tag/v6.0.0-alpha.3)
+bundles the earlier Spectator 0.1.0-alpha.2. Spectator 0.1.0-alpha.3 is released on its
+own as [standalone executables](#standalone-executables) and adds the adaptive
+[Squad Roster](#squad-roster-broadcast).
 
 Spectator is a separate, experimental application maintained in its own repository.
 
@@ -38,9 +41,10 @@ contest; it is an upset, not a representative balance benchmark. Harrier won abo
 
 ## Watch it
 
-Use **Godot 4.7.2**, a display and the OpenGL Compatibility renderer. This preview
-has Windows development/automated verification; other platforms remain unqualified.
-There is no standalone executable release.
+Use **Godot 4.7.2**, a display and the OpenGL Compatibility renderer, or use the
+[standalone executables](#standalone-executables), which need no Godot. This preview
+is qualified on Windows; the Linux build is checked only under WSL2, and other
+platforms remain unqualified.
 
 1. Download or clone this source repository.
 2. Open `project.godot` in Godot 4.7.2, allow resources to import, then press Play.
@@ -63,11 +67,18 @@ Or use the PowerShell launcher with your own Godot path:
 whose hashes disagree with their manifest. A first launch may take time to import
 resources. The Compatibility renderer still needs an available display/graphics driver.
 
-### Standalone build (development branch, unreleased)
+### Standalone executables
 
-`packaging/` builds a single-file executable that needs neither the Godot editor,
-Bytefray nor Python. It bundles the viewer, the showcase, the development fixture,
-the production sample and the cue bank. With Godot 4.7.2 and its export templates
+Release 0.1.0-alpha.3 provides single-file executables that need neither the Godot
+editor, Bytefray nor Python: `bytefray-spectator.exe` (Windows x86_64) and
+`bytefray-spectator.x86_64` (Linux x86_64, an evaluation build; run `chmod +x` first).
+Each bundles the viewer, the showcase, the development fixture, the production
+sample and the cue bank. Check a download against the release's `SHA256SUMS`.
+`SPECTATOR_BUILD.json` records the exact source commit and toolchain, and the
+third-party notices archive carries the Godot license and notices. The executables
+are not code-signed, so Windows SmartScreen may warn on first start.
+
+`packaging/` builds the same executables. With Godot 4.7.2 and its export templates
 installed (Editor > Manage Export Templates):
 
 ```powershell
@@ -89,9 +100,10 @@ verify, then exits. Run the result directly:
 
 The export presets live in `packaging/export_presets.cfg`. The project-root
 `export_presets.cfg` stays git-ignored, so no signing settings are ever
-committed. These builds are not a published release. Windows builds are checked
-natively and Linux builds only headless (WSL Ubuntu 24.04), and neither has had
-human usability evaluation.
+committed. Godot exports are not byte-reproducible, so a rebuild of the same commit
+has different hashes from the released executables. Windows builds are checked
+natively; Linux builds are checked under WSL2 Ubuntu 24.04 (headless and with
+software rendering), not on a native Ubuntu desktop.
 
 ## Open a presentation
 
@@ -101,12 +113,12 @@ Showcase** returns to the showcase. A presentation that does not verify is
 rejected and shows nothing. A newly opened presentation starts paused at
 tick 0 in Broadcast. See the [presentation contract](docs/PRESENTATION_CONTRACT.md).
 
-## Use with Bytefray Designer (development branch)
+## Use with Bytefray Designer
 
-Bytefray's `v6-spectator-integration` branch can launch Spectator from Agent
-Designer. For a completed two-entrant V6 alpha1 match, **View Last Match** runs
-Bytefray's production exporter in the background. The exporter verifies the
-match's result, replay and trace, then opens the verified presentation here:
+Bytefray 6.0's Agent Designer launches Spectator. For a completed two-entrant
+V6 alpha1 match, **View Last Match** runs Bytefray's production exporter in the
+background. The exporter verifies the match's result, replay and trace, then
+opens the verified presentation here:
 
 ```text
 bytefray-spectator -- --fixture=<presentation> --perspective=broadcast
@@ -118,6 +130,11 @@ unpack a build into `<Bytefray data root>/spectator/` or put
 `bytefray-spectator` on `PATH`. Every other match, and every match when
 Spectator is not found, keeps Bytefray's Pygame viewer. Spectator behaves
 identically however it is started.
+
+The Bytefray 6.0.0-alpha.3 Windows installer bundles Spectator 0.1.0-alpha.2. To
+have Designer launch this release instead, set `BYTEFRAY_SPECTATOR` to its
+executable. An installed Bytefray running this release has not been qualified; see
+the [compatibility record](docs/releases/BYTEFRAY_SPECTATOR_0_1_0_ALPHA_3_COMPATIBILITY.md).
 
 ## What each perspective shows
 
@@ -271,11 +288,10 @@ recorded match to watch.
 Raw replay files are not direct Godot inputs. Only supported, verified exports can
 be opened; arbitrary replay formats are not promised compatible.
 
-## Export new matches with Bytefray (development branch)
+## Export new matches with Bytefray
 
-On Bytefray's `v6-spectator-integration` branch, Bytefray exports ordinary
-completed two-entrant V6 alpha1 matches itself. No pin, `match.json` or Python
-in this repository is involved:
+Bytefray 6.0 exports ordinary completed two-entrant V6 alpha1 matches itself. No
+pin, `match.json` or Python in this repository is involved:
 
 ```powershell
 bytefray spectator export --source '<Bytefray match folder>' --out '<new presentation folder>'
@@ -391,9 +407,13 @@ Further reading:
 This is a recorded presentation preview. Independent human usability and listening
 evaluation remain pending. Windows automated checks do not qualify other platforms
 or establish manual accessibility. The selected match is not a gameplay balance claim.
-Standalone builds and the Designer integration are development-branch work. They are
-not a published release, and the Linux build is checked only headless.
+The standalone executables are an experimental alpha release. The Linux build is
+checked only under WSL2 (headless and with software rendering), not on a native
+Ubuntu desktop.
 
 [MIT LICENSE](LICENSE), copyright 2026 Rod Satterfield. The current procedural cue
 bank is project-authored PCM; no assertion of MIT rights for the excluded Microsoft
-David Desktop output is made. See [audio assets](docs/AUDIO_ASSETS.md).
+David Desktop output is made. See [audio assets](docs/AUDIO_ASSETS.md). The
+standalone executables also contain Godot Engine 4.7.2 (MIT) and the third-party
+components its `COPYRIGHT.txt` lists; the release's third-party notices archive
+carries both files.
