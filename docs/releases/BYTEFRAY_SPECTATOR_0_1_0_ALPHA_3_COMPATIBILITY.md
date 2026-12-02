@@ -1,6 +1,6 @@
 # Bytefray Spectator 0.1.0-alpha.3: compatibility
 
-**Status: release candidate.** This is an experimental alpha preview, released
+**Status: released on 2026-12-02 as a public prerelease.** This is an experimental alpha preview, released
 on its own. Bytefray 6.0.0-alpha.3 continues to bundle Spectator 0.1.0-alpha.2,
 and this release changes nothing in Bytefray.
 

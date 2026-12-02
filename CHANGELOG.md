@@ -2,7 +2,7 @@
 
 This changelog records notable user- and developer-visible changes to Bytefray Spectator.
 
-## [0.1.0-alpha.3] - unreleased (release candidate)
+## [0.1.0-alpha.3] - 2026-12-02
 
 Alpha 3 is a standalone release of the viewer, with Windows x86_64 and Linux
 x86_64 executables. It makes the Broadcast Squad Roster show every process of
