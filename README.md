@@ -3,9 +3,9 @@
 **Experimental / Alpha Preview (`0.1.0-alpha.3`).** The official experimental Godot
 companion to [Bytefray](https://github.com/libertaine/Bytefray), a programmable-agent
 arena in which Python agents compete over a circular memory space.
-[Bytefray 6.0.0-alpha.3](https://github.com/libertaine/Bytefray/releases/tag/v6.0.0-alpha.3)
-bundles the earlier Spectator 0.1.0-alpha.2. Spectator 0.1.0-alpha.3 is released on its
-own as a [public prerelease](https://github.com/libertaine/Bytefray-Spectator/releases/tag/v0.1.0-alpha.3) with standalone executables and adds the adaptive
+[Bytefray 6.0.0-alpha.4](https://github.com/libertaine/Bytefray/releases/tag/v6.0.0-alpha.4)
+bundles Spectator 0.1.0-alpha.3 in its Windows installer. The same viewer is
+available as a [standalone prerelease](https://github.com/libertaine/Bytefray-Spectator/releases/tag/v0.1.0-alpha.3) and adds the adaptive
 [Squad Roster](#squad-roster-broadcast).
 
 Spectator is a separate, experimental application maintained in its own repository.
@@ -21,8 +21,8 @@ what Agent A was actually delivered. It never runs or decides a match during pla
 **Earlier video showcase (pre-Arena Broadcast preview):** [Watch earlier Bytefray Spectator footage on YouTube](https://www.youtube.com/watch?v=bWVifa9iEmw) *(recorded from an earlier preview before the 0.1.0-alpha.2 Arena Broadcast refresh; an updated 0.1.0-alpha.2 video is planned separately)*.
 
 The bundled showcase runs with **Godot alone: no Bytefray or Python installation
-is needed to watch it**. Generating additional matches/exports requires locally
-supplied unpublished pinned Bytefray source, as described below.
+is needed to watch it**. Use [Bytefray's public production exporter](#export-new-matches-with-bytefray)
+to make a presentation from a completed, traced match.
 
 ## Alpha.3 Squad Roster and process highlights
 
@@ -149,10 +149,9 @@ unpack a build into `<Bytefray data root>/spectator/` or put
 Spectator is not found, keeps Bytefray's Pygame viewer. Spectator behaves
 identically however it is started.
 
-The Bytefray 6.0.0-alpha.3 Windows installer bundles Spectator 0.1.0-alpha.2. To
-have Designer launch this release instead, set `BYTEFRAY_SPECTATOR` to its
-executable. An installed Bytefray running this release has not been qualified; see
-the [compatibility record](docs/releases/BYTEFRAY_SPECTATOR_0_1_0_ALPHA_3_COMPATIBILITY.md).
+The Bytefray 6.0.0-alpha.4 Windows installer launches the bundled Spectator
+0.1.0-alpha.3. If you use the wheel, point Designer to the standalone executable
+using one of the discovery paths above. See the [Bytefray Alpha 4 compatibility record](https://github.com/libertaine/Bytefray/blob/v6.0.0-alpha.4/docs/releases/BYTEFRAY_6_0_0_ALPHA_4_COMPATIBILITY.md).
 
 ## What each perspective shows
 
@@ -292,6 +291,32 @@ Viewer options, all passed after `--`:
   `--perspective` is given) and the cue bank verify, then exit (0 = both verify,
   1 = presentation rejected, 2 = cue bank failed)
 
+### Automate presentation checks on Windows
+
+The standalone Windows viewer is a GUI executable. A direct interactive launch
+can return before the check completes. In PowerShell, wait for the process and
+redirect its output to files. The process object's exit code reports the check result.
+
+```powershell
+$checkDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))
+$exe = (Resolve-Path './bytefray-spectator.exe').Path
+$fixture = (Resolve-Path './presentation').Path
+$log = Join-Path $checkDir 'godot.log'
+$arguments = @('--headless', '--log-file', ('"' + $log + '"'), '--', ('"--fixture=' + $fixture + '"'), '--check')
+$check = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput (Join-Path $checkDir 'stdout.txt') `
+    -RedirectStandardError (Join-Path $checkDir 'stderr.txt')
+Get-Content (Join-Path $checkDir 'stdout.txt'), (Join-Path $checkDir 'stderr.txt')
+$check.ExitCode
+```
+
+`--log-file` is a Godot option and goes before `--`. This keeps the check
+out of the viewer's usual rotating log. To isolate all `user://` files on
+Windows, set `APPDATA` to a fresh directory in the test child's environment.
+On Linux, set `XDG_DATA_HOME` for the test process. The viewer's
+[Godot data paths](https://docs.godotengine.org/en/stable/tutorials/io/data_paths.html)
+apply to both the source project and the standalone viewer.
+
 The launcher takes the same choices as `-Perspective`, `-Tick`, `-Speed`,
 `-Rendering` and `-Play`.
 
@@ -320,13 +345,13 @@ Designer writes for every V6 alpha1 match. The export fails closed on anything
 that does not verify. The [presentation contract](docs/PRESENTATION_CONTRACT.md)
 describes what this viewer accepts.
 
-## Generate matches or exports — dependency limitation (pinned prototype exporter)
+## Reproduce a historical prototype export
 
 The exporter pin is **`9c81718d057c8cd021f6d1cc7938ea19881b78e1`**, naming exact
 Bytefray engine/client package bytes. That commit has not been published in the
 public Bytefray repository, so it is not available there. Cloning public Bytefray or using an ordinary release does not supply an interchangeable
-exporter dependency. Watching the bundled showcase is independent of this limitation;
-public clone-to-new-match reproduction is unavailable.
+exporter dependency for the historical showcase. The public production exporter above
+uses Bytefray's current match artifacts.
 
 If you have the exact locally supplied source and Python 3.13 with its dependencies,
 choose output directories **outside that Bytefray checkout**:
